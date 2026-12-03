@@ -88,12 +88,15 @@ class CreateWorldRequestTest {
     }
 
     @Test
-    fun modeSwitchDropsImageAndScriptListFields() {
+    fun modeSwitchDropsWorldModelImageAndScriptListFields() {
         val switched = CreateWorldForm(
+            worldModel = "adventure-model",
             firstFrameImageUrl = "https://example.com/first.png",
             referenceImages = listOf(ReferenceImageInput(value = "https://example.com/ref.png")),
             scriptListPresetId = "preset", scriptListSynopsis = "synopsis", scriptListDraft = "draft",
-        ).clearScriptListFields()
+        ).switchWorldKind(WorldKind.Story)
+        assertEquals(WorldKind.Story, switched.worldKind)
+        assertTrue(switched.worldModel.isEmpty())
         assertTrue(switched.firstFrameImageUrl.isEmpty())
         assertTrue(switched.referenceImages.isEmpty())
         assertNull(switched.scriptListPresetId)

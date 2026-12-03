@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -23,7 +25,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,12 +39,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.SdkDemoLog
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogKind
+import cn.happyoyster.opensdk.demo.app.DemoPageStatus
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
+import cn.happyoyster.opensdk.demo.features.travel.isAdventure2Model
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
+import cn.happyoyster.opensdk.demo.gateway.WorldKind
+import cn.happyoyster.opensdk.demo.gateway.toWorldKindOrNull
 import cn.happyoyster.opensdk.demo.ui.ErrorBanner
 import cn.happyoyster.opensdk.demo.ui.OpenApiFailureKind
 import cn.happyoyster.opensdk.demo.ui.OpenApiFailureReason
@@ -48,6 +57,7 @@ import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
 import cn.happyoyster.opensdk.demo.ui.SdkDemoSuccessColor
 import cn.happyoyster.opensdk.demo.ui.DemoListControls
+import cn.happyoyster.opensdk.demo.ui.DemoListFooter
 import cn.happyoyster.opensdk.demo.ui.DemoModeFilter
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
 import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
@@ -74,8 +84,10 @@ internal fun PlayTab(
     coverRefreshKey: Int,
     loadingCoverWorldIds: Set<String>,
     refreshing: Boolean,
+    pageStatus: DemoPageStatus,
+    onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
-    onStart: (DemoWorld) -> Unit,
+    onStart: (DemoWorld, Int?) -> Unit,
     onDelete: (DemoWorld) -> Unit,
     onLoadCover: (DemoWorld) -> Unit,
 ) {
@@ -109,11 +121,7 @@ internal fun PlayTab(
                 .toSet()
         }
     }
-    LaunchedEffect(refreshing, modeFilter, timeOrder) {
-        if (!refreshing) {
-            listState.scrollToItem(0)
-        }
-    }
+    LaunchedEffect(modeFilter, timeOrder) { listState.scrollToItem(0) }
     val pullRefreshState = rememberPullToRefreshState()
     val refreshContentOffsetPx = with(LocalDensity.current) { RefreshIndicatorOffset.toPx() }
     val contentTranslationY = if (refreshing) {
@@ -146,7 +154,7 @@ internal fun PlayTab(
                     .graphicsLayer { translationY = contentTranslationY },
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (displayedRecords.isEmpty() && !refreshing) {
+                if (displayedRecords.isEmpty() && !refreshing && pageStatus == DemoPageStatus.Complete) {
                     item { EmptyWorldsCard(filtered = modeFilter != DemoModeFilter.All) }
                 }
                 items(displayedRecords, key = { it.encryptedWorldId }) { world ->
@@ -159,10 +167,13 @@ internal fun PlayTab(
                         shouldLoadImage = loadedCoverIds[world.encryptedWorldId] == true ||
                             world.encryptedWorldId in visibleUnloadedImageIds,
                         onImageLoaded = { loadedCoverIds[world.encryptedWorldId] = true },
-                        onStart = { onStart(world) },
+                        onStart = { seconds -> onStart(world, seconds) },
                         onDelete = { onDelete(world) },
                         onLoadCover = { onLoadCover(world) },
                     )
+                }
+                if (!refreshing && pageStatus != DemoPageStatus.Complete) {
+                    item { DemoListFooter(pageStatus, onLoadMore) }
                 }
             }
         }
@@ -196,7 +207,7 @@ private fun WorldCard(
     shouldLoadCover: Boolean,
     shouldLoadImage: Boolean,
     onImageLoaded: () -> Unit,
-    onStart: () -> Unit,
+    onStart: (Int?) -> Unit,
     onDelete: () -> Unit,
     onLoadCover: () -> Unit,
 ) {
@@ -277,14 +288,41 @@ private fun WorldCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            world.model?.let { model ->
+                Text(stringResource(R.string.world_model_value, model), style = MaterialTheme.typography.bodySmall)
+            }
+            val dimensions = if (world.width != null && world.height != null) "${world.width} × ${world.height}" else null
+            val size = listOfNotNull(world.resolution, dimensions).joinToString(" · ")
+            if (size.isNotEmpty()) Text(size, style = MaterialTheme.typography.bodySmall)
             if (world.status.equals("failed", ignoreCase = true)) {
                 OpenApiFailureReason(
                     kind = OpenApiFailureKind.World,
                     errorCode = world.errorCode,
                 )
             }
+            val canSetDuration = world.isReady && world.mode.toWorldKindOrNull() == WorldKind.Wander
+            var duration by rememberSaveable(world.encryptedWorldId) { mutableStateOf("") }
+            val validDuration = !canSetDuration || isValidAdventureDuration(duration, world.model)
+            if (canSetDuration) {
+                OutlinedTextField(
+                    value = duration,
+                    onValueChange = { duration = it },
+                    label = { Text(stringResource(R.string.adventure_duration_label)) },
+                    supportingText = {
+                        Text(stringResource(if (world.model.isAdventure2Model()) R.string.adventure_duration_v2_hint else R.string.adventure_duration_hint))
+                    },
+                    isError = !validDuration,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DemoButton(onClick = onStart, enabled = world.isReady, modifier = Modifier.weight(1f)) {
+                DemoButton(
+                    onClick = { onStart(if (canSetDuration) duration.trim().toIntOrNull() else null) },
+                    enabled = world.isReady && validDuration,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(stringResource(R.string.start_travel))
                 }
                 DemoOutlinedButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
@@ -301,6 +339,12 @@ private fun WorldStatusBadge(label: String) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     StatusBadge(label = label, color = color)
+}
+
+internal fun isValidAdventureDuration(input: String, model: String?): Boolean {
+    if (input.isBlank()) return true
+    val seconds = input.trim().toIntOrNull() ?: return false
+    return !model.isAdventure2Model() || seconds in 60..180
 }
 
 private fun DemoWorld.isPreviewGenerating(): Boolean =

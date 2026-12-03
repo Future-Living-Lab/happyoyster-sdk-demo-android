@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +51,7 @@ import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.TravelStatusValue
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.ActiveTravel
+import cn.happyoyster.opensdk.demo.app.canSendText
 import cn.happyoyster.opensdk.demo.app.DemoTravelTransition
 import cn.happyoyster.opensdk.demo.app.ScriptListDrafts
 import cn.happyoyster.opensdk.demo.app.ScriptListPreset
@@ -60,7 +62,7 @@ import cn.happyoyster.opensdk.demo.ui.ScriptListPresetPicker
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 
-private enum class AdventureCommandDimension {
+internal enum class AdventureCommandDimension {
     Translation,
     Rotation,
     Interaction,
@@ -71,7 +73,7 @@ private data class ActiveAdventureInput(
     val value: String,
 )
 
-private data class TravelControlAction(
+internal data class TravelControlAction(
     val labelRes: Int,
     val dimension: AdventureCommandDimension,
     val value: String,
@@ -128,7 +130,7 @@ private val travelCommandSections = listOf(
     ),
 )
 
-private val travelInteractionActions = listOf(
+private val legacyInteractionActions = listOf(
     TravelControlAction(
         R.string.attack,
         AdventureCommandDimension.Interaction,
@@ -155,17 +157,53 @@ private val travelInteractionActions = listOf(
     ),
 )
 
+private val boundModelInteractionActions = legacyInteractionActions.map { action ->
+    if (action.value == "K") action.copy(labelRes = R.string.adventure_switch_stance) else action
+}
+
+private fun interaction(labelRes: Int, key: String) =
+    TravelControlAction(labelRes, AdventureCommandDimension.Interaction, key)
+
+private val adventure2InteractionActions = boundModelInteractionActions + listOf(
+    interaction(R.string.adventure_wave, "Wave"),
+    interaction(R.string.adventure_nod, "Nod"),
+    interaction(R.string.adventure_shake_head, "Shake_head"),
+    interaction(R.string.adventure_clap, "Clap"),
+    interaction(R.string.adventure_sit_down, "Sit_down"),
+    interaction(R.string.adventure_stand_up, "Stand_up"),
+    interaction(R.string.adventure_pick_up, "Pick_up"),
+    interaction(R.string.adventure_put_down, "Put_down"),
+    interaction(R.string.adventure_ride_horse, "2horse"),
+    interaction(R.string.adventure_ride_bicycle, "2bike"),
+    interaction(R.string.adventure_ride_motorcycle, "2moto"),
+    interaction(R.string.adventure_enter_exit_car, "2car"),
+    interaction(R.string.adventure_take_cover, "take_shelter"),
+    interaction(R.string.adventure_car_lights, "car_light"),
+    interaction(R.string.adventure_car_horn, "car_horn"),
+)
+
+internal fun String?.isAdventure2Model(): Boolean =
+    this?.removePrefix("pre-") == "happyoyster-2.0-adventure"
+
+internal fun adventureInteractionActions(sessionModel: String?): List<TravelControlAction> =
+    when {
+        sessionModel.isNullOrBlank() -> legacyInteractionActions
+        sessionModel.isAdventure2Model() -> adventure2InteractionActions
+        sessionModel.removePrefix("pre-") == "happyoyster-1.0-adventure" -> boundModelInteractionActions
+        else -> emptyList()
+    }
+
 @Composable
 internal fun TravelControls(
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
     travel: ActiveTravel,
     status: TravelStatusValue?,
     pausing: Boolean,
     transition: DemoTravelTransition,
     recovering: Boolean,
     ending: Boolean,
-    capHeight: Boolean = true,
-    directingInstruct: String,
+    instructText: String,
+    sendingInstruct: Boolean,
     rewindToSec: String,
     scriptListPresets: List<ScriptListPreset>,
     updateScriptPresetId: String?,
@@ -185,17 +223,13 @@ internal fun TravelControls(
 ) {
     val isDirecting = travel.data.mode == ModeValue.Directing
     val isActing = travel.data.mode == ModeValue.Acting
-    val isInstructable = isDirecting || isActing
+    val isAdventure = travel.data.mode == ModeValue.Adventure
     val supportsPauseResume = when {
         isDirecting -> travel.data.version.trim().equals("storyV2", ignoreCase = true)
         isActing -> travel.data.version.trim().equals("actingV2", ignoreCase = true)
         else -> false
     }
-    DemoCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (capHeight) Modifier.heightIn(max = 300.dp) else Modifier),
-    ) {
+    DemoCard(modifier = modifier) {
         Column(
             modifier = Modifier
                 .padding(12.dp)
@@ -214,7 +248,12 @@ internal fun TravelControls(
             if (transition.uncertain) {
                 Text(stringResource(R.string.travel_transition_uncertain))
             }
-            if (isInstructable) {
+            if (isAdventure) {
+                val model = travel.data.model?.takeIf { it.isNotBlank() } ?: stringResource(R.string.travel_model_unreported)
+                Text(stringResource(R.string.travel_session_model, model))
+                travel.data.maxExperienceTimeSec?.let { Text(stringResource(R.string.adventure_duration_effective, it)) }
+            }
+            if (isDirecting || isActing) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DemoButton(
                         onClick = onPause,
@@ -264,12 +303,14 @@ internal fun TravelControls(
                     }
                 }
             }
-            if (travel.data.mode == ModeValue.Adventure) {
+            if (isAdventure) {
                 DirectionPad(
                     enabled = status == TravelStatusValue.Running && !ending,
+                    model = travel.data.model,
                     onCommand = onCommand,
                 )
-            } else if (isDirecting && travel.data.creationModel == CreationModelValue.ScriptList) {
+            }
+            if (isDirecting && travel.data.creationModel == CreationModelValue.ScriptList) {
                 // ScriptList replaces all 45 acts through update-script.
                 Text(
                     text = stringResource(R.string.script_list_instruct_disabled),
@@ -323,18 +364,18 @@ internal fun TravelControls(
                         ),
                     )
                 }
-            } else if (isInstructable) {
+            } else if ((isAdventure || isDirecting || isActing) && travel.data.creationModel != CreationModelValue.ScriptList) {
                 OutlinedTextField(
-                    value = directingInstruct,
+                    value = instructText,
                     onValueChange = onInstructChange,
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
-                    label = { Text(stringResource(R.string.directing_instruct)) },
+                    label = { Text(stringResource(if (isAdventure) R.string.travel_text_instruction else R.string.directing_instruct)) },
                 )
                 DemoButton(
                     onClick = onSendInstruct,
-                    enabled = !pausing && !recovering && !ending && directingInstruct.isNotBlank() &&
-                        (status == TravelStatusValue.Running || status == TravelStatusValue.Paused),
+                    enabled = !pausing && !recovering && !ending && !sendingInstruct &&
+                        instructText.isNotBlank() && travel.data.canSendText(status),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.send_instruct))
@@ -355,6 +396,7 @@ internal fun TravelControls(
 @Composable
 private fun DirectionPad(
     enabled: Boolean,
+    model: String?,
     onCommand: (AdventureCommand, Boolean) -> Boolean,
 ) {
     var activeValues by remember {
@@ -432,15 +474,20 @@ private fun DirectionPad(
                 onCommandUpdate = ::updateCommand,
             )
         }
-        Text(stringResource(R.string.adventure_interaction), fontWeight = FontWeight.SemiBold)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            travelInteractionActions.forEach { action ->
-                TravelInteractionButton(
-                    action = action,
-                    enabled = enabled,
-                    onCommandUpdate = ::updateCommand,
-                    modifier = Modifier.weight(1f),
-                )
+        val actions = adventureInteractionActions(model)
+        if (actions.isNotEmpty()) {
+            Text(stringResource(R.string.adventure_interaction), fontWeight = FontWeight.SemiBold)
+            actions.chunked(4).forEach { row ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { action ->
+                        TravelInteractionButton(
+                            action = action,
+                            enabled = enabled,
+                            onCommandUpdate = ::updateCommand,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
     }
@@ -490,7 +537,6 @@ private fun TravelInteractionButton(
     onCommandUpdate: AdventureCommandUpdate,
     modifier: Modifier = Modifier,
 ) {
-    val iconRes = requireNotNull(action.iconRes)
     TapOrHoldButton(
         action = action,
         enabled = enabled,
@@ -499,16 +545,15 @@ private fun TravelInteractionButton(
         modifier = modifier,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.height(2.dp))
+            action.iconRes?.let { icon ->
+                Icon(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(2.dp))
+            }
             Text(
                 text = stringResource(action.labelRes),
                 style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

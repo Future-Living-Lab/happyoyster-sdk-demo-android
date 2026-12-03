@@ -57,10 +57,11 @@ internal class DemoGatewayClient(
         creationModel: StoryCreationModel = StoryCreationModel.Simple,
         scriptList: ScriptListPayload? = null,
         inputImages: List<String> = emptyList(),
+        model: String? = null,
     ): DemoWorld {
         val body = buildCreateWorldRequest(
             kind, prompt, firstFrameImageUrl, cameraView, resolution,
-            actingAspectRatio, creationModel, scriptList, inputImages, USER_AGENT,
+            actingAspectRatio, creationModel, scriptList, inputImages, USER_AGENT, model,
         )
         return postData("worlds", body, kind) { data ->
             json.decodeFromJsonElement(DemoWorld.serializer(), data)
@@ -85,28 +86,16 @@ internal class DemoGatewayClient(
             json.decodeFromJsonElement(UpdateScriptResult.serializer(), data)
         }
 
-    suspend fun listWorlds(pageSize: Int = 100): List<DemoWorld> =
-        WorldKind.entries.flatMap { mode ->
-            val worlds = mutableListOf<DemoWorld>()
-            var page = 1
-            while (true) {
-                val result = getData(
-                    "worlds", mode,
-                    "page" to page.toString(),
-                    "pageSize" to pageSize.toString(),
-                    "userAgent" to USER_AGENT,
-                    "mode" to mode.serverMode.toString(),
-                ) { data -> json.decodeFromJsonElement(WorldsPage.serializer(), data) }
-                if (result.pagination?.hasMore == true && result.items.isEmpty()) {
-                    throw fail("Invalid gateway pagination")
-                }
-                worlds += result.items.map { world ->
-                    if (world.mode.toWorldKindOrNull() == null) world.copy(mode = mode.worldMode) else world
-                }
-                if (result.pagination?.hasMore ?: (result.items.size == pageSize)) page++ else break
-            }
-            worlds
-        }.distinctBy { it.encryptedWorldId }
+    suspend fun listWorlds(mode: WorldKind, page: Int, pageSize: Int): DemoPage<DemoWorld> {
+        val result = getData(
+            "worlds", mode, "page" to page.toString(), "pageSize" to pageSize.toString(),
+            "userAgent" to USER_AGENT, "mode" to mode.serverMode.toString(),
+        ) { data -> json.decodeFromJsonElement(WorldsPage.serializer(), data) }
+        return DemoPage(
+            result.items.map { if (it.mode.toWorldKindOrNull() == null) it.copy(mode = mode.worldMode) else it },
+            hasNextPage(result.pagination, result.items.size, pageSize),
+        )
+    }
 
     suspend fun getBuildStatus(encryptedWorldId: String, mode: WorldKind): DemoWorld =
         getData(
@@ -128,27 +117,21 @@ internal class DemoGatewayClient(
             json.decodeFromJsonElement(TravelCredential.serializer(), data)
         }
 
-    suspend fun listTravels(pageSize: Int = 100): List<DemoTravel> =
-        WorldKind.entries.flatMap { mode ->
-            val travels = mutableListOf<DemoTravel>()
-            var page = 1
-            while (true) {
-                val result = getData(
-                    "travels", mode,
-                    "page" to page.toString(),
-                    "pageSize" to pageSize.toString(),
-                    "userAgent" to USER_AGENT,
-                ) { data -> json.decodeFromJsonElement(TravelsPage.serializer(), data) }
-                if (result.pagination?.hasMore == true && result.items.isEmpty()) {
-                    throw fail("Invalid gateway pagination")
-                }
-                travels += result.items.map { travel ->
-                    if (travel.mode.toWorldKindOrNull() == null) travel.copy(mode = mode.worldMode) else travel
-                }
-                if (result.pagination?.hasMore ?: (result.items.size == pageSize)) page++ else break
-            }
-            travels
-        }.distinctBy { it.encryptedTravelId }
+    suspend fun listTravels(mode: WorldKind, page: Int, pageSize: Int): DemoPage<DemoTravel> {
+        val result = getData(
+            "travels", mode, "page" to page.toString(), "pageSize" to pageSize.toString(),
+            "userAgent" to USER_AGENT,
+        ) { data -> json.decodeFromJsonElement(TravelsPage.serializer(), data) }
+        return DemoPage(
+            result.items.map { if (it.mode.toWorldKindOrNull() == null) it.copy(mode = mode.worldMode) else it },
+            hasNextPage(result.pagination, result.items.size, pageSize),
+        )
+    }
+
+    private fun hasNextPage(pagination: PageInfo?, count: Int, pageSize: Int): Boolean {
+        if (pagination?.hasMore == true && count == 0) throw fail("Invalid gateway pagination")
+        return pagination?.hasMore ?: (count == pageSize)
+    }
 
     suspend fun getTravelArtifacts(encryptedTravelId: String, mode: WorldKind): TravelArtifacts =
         getData(
@@ -325,9 +308,11 @@ internal fun buildCreateWorldRequest(
     scriptList: ScriptListPayload? = null,
     inputImages: List<String> = emptyList(),
     userAgent: String = "happy-oyster-sdk-demo/android/1.0",
+    model: String? = null,
 ): CreateWorldRequest {
     val isScriptList = kind == WorldKind.Story && creationModel == StoryCreationModel.ScriptList
     val trimmedPrompt = prompt.trim()
+    val worldModel = model?.trim()?.takeIf(String::isNotEmpty)
     if (!isScriptList) {
         require(trimmedPrompt.codePointCount(0, trimmedPrompt.length) in 1..2000) {
             "A prompt of 1 to 2000 characters is required"
@@ -344,7 +329,7 @@ internal fun buildCreateWorldRequest(
                 "Acting requires a 9:16 or 16:9 aspect ratio"
             }
             CreateWorldRequest(
-                mode = kind.serverMode, prompt = trimmedPrompt, uploadMode = "first_frame",
+                mode = kind.serverMode, model = worldModel, prompt = trimmedPrompt, uploadMode = "first_frame",
                 firstFrameImage = imageRef, resolution = resolution.wireValue,
                 aspectRatio = actingAspectRatio, userAgent = userAgent,
             )
@@ -352,7 +337,7 @@ internal fun buildCreateWorldRequest(
         isScriptList -> {
             require(scriptList != null) { "ScriptList content is required" }
             CreateWorldRequest(
-                mode = kind.serverMode, creationModel = creationModel.wireValue,
+                mode = kind.serverMode, model = worldModel, creationModel = creationModel.wireValue,
                 resolution = resolution.wireValue, firstFrameImage = imageRef,
                 scriptList = scriptList, userAgent = userAgent,
             )
@@ -363,14 +348,14 @@ internal fun buildCreateWorldRequest(
                 "Story supports at most $MAX_STORY_REFERENCE_IMAGES reference images"
             }
             CreateWorldRequest(
-                mode = kind.serverMode, creationModel = StoryCreationModel.Simple.wireValue,
+                mode = kind.serverMode, model = worldModel, creationModel = StoryCreationModel.Simple.wireValue,
                 prompt = trimmedPrompt, resolution = resolution.wireValue,
                 inputImages = references.map { it.toDemoImageRef() }.takeIf { it.isNotEmpty() },
                 userAgent = userAgent,
             )
         }
         else -> CreateWorldRequest(
-            mode = kind.serverMode, creationModel = StoryCreationModel.Simple.wireValue,
+            mode = kind.serverMode, model = worldModel, creationModel = StoryCreationModel.Simple.wireValue,
             prompt = trimmedPrompt, perspective = cameraView.wireValue, uploadMode = "first_frame",
             firstFrameImage = imageRef, resolution = resolution.wireValue, userAgent = userAgent,
         )

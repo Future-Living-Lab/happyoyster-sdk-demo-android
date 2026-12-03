@@ -5,7 +5,7 @@
 `happyoyster-sdk-demo-android` 是 Happy Oyster 产品流程的端到端 Android 示例工程，用来演示宿主 App 如何组合：
 
 - 三方服务端网关 `/server-api/*`
-- Maven Central 依赖：`cn.happyoyster:opensdk:0.2.3`
+- Maven Central 依赖：`cn.happyoyster:opensdk:0.3.0`
 - 世界创建、游玩、历史、产物与运行中控制
 
 SDK 依赖从 Maven Central 解析；Alibaba RTC 依赖从 `settings.gradle.kts` 配置的阿里云 Maven 仓库解析。
@@ -78,16 +78,33 @@ adb install -r build/outputs/apk/debug/happyoyster-sdk-demo-android-debug.apk
 3. 在「创建」页创建世界，或在「游玩」页下拉刷新已有世界。Wander 和 Acting 创建均仅支持 `first_frame`，必须提供首帧图片；Wander 和 Acting 均必须提供 Prompt。Demo 为 Wander 提供 480p 和 720p 选项，实际可用范围取决于所连接的服务。Story 简单模式支持最多 6 张参考图（URL、文件或 Base64），ScriptList 保持独立的首帧图片输入。Acting 首帧图片须与所选 `9:16` 或 `16:9` 画幅匹配，配套 Gateway 须支持 `mode=3`。本 Demo 支持 HTTP(S) URL、raw base64 或 data URI；可直接选择本地图片，或用专用按钮从剪贴板读取 Base64。Open API 支持 JPG/JPEG、PNG 和 WebP；超大图片宜使用文件选择。
 4. 创建 UI 提供 `Wander`（`mode=1`，SDK Adventure）、`Story`（`mode=2`，SDK Directing）和 `Acting`（`mode=3`）。Story 创建支持 `简单（Prompt）` 与 `剧本（ScriptList）`；ScriptList 创建必须包含恰好 45 个 `acts`，且 `turn` 按 1–45 连续。内置剧本预设会自动带入首帧图片 URL，也可自行替换。
 5. 创建请求期间显示创建中并防止重复提交。构建状态每 4 秒独立查询，直到 ready/failed，最多查询 30 次；已有封面仍会跟踪构建，超出等待窗口可下拉刷新继续查询。在 ready 世界卡片上点击「开始 Travel」。世界构建失败时，卡片会显示服务端返回的稳定错误码及对应的安全提示文案。
-6. Adventure 支持点按、长按和组合操作的移动、镜头及交互控制。Directing 支持 Instruct，`storyV2` 还支持暂停、恢复、回溯（秒数取 4 的整数倍）。Acting 支持 Instruct，`actingV2` 还支持暂停、恢复；不支持回溯或 Adventure 控制。播放器在挂载视频前按 `startTravel` 返回的 `aspectRatio` 布局。
+6. Adventure 提供移动、镜头、预设动作和文本输入。运行中按动作按钮经 RTC 发送对应按键，输入自由文本后通过 `sendInstruct` 提交。「已提交」表示服务端已受理这条文本。Directing 支持 Instruct，`storyV2` 还支持暂停、恢复、回溯（秒数取 4 的整数倍）。Acting 支持 Instruct，`actingV2` 还支持暂停、恢复。播放器在挂载视频前按 `startTravel` 返回的 `aspectRatio` 布局。
 7. 在「历史」页查看 Travel 状态：失败记录显示失败原因，完成记录可播放或下载产物，视频加载失败时可点击重试。
 
-「游玩」和「历史」均支持按全部、漫游、故事、表演筛选，以及最新优先、最早优先排序。两个页面各自保留选择，切换页面或刷新不重置。世界按创建时间、体验记录按开始时间（缺失时使用结束时间）排序，无有效时间的记录置于末尾。筛选和排序作用于已加载记录（每种类型最多 100 条）。
+创建 Adventure 世界时，可以填写账号已开通的世界模型，留空使用服务端默认模型。在「游玩」页，可为已就绪的世界填写本局体验时长。Demo 将填写的整数作为 `maxExperienceTimeSec` 传给 `startTravel`，留空则省略该参数。进房后显示服务端回传的获准时长。
+
+| 世界模型 | 可填写的时长 | 留空时 |
+| --- | --- | --- |
+| Adventure 1.0 | 服务端配置的离散档位，默认档位为 60、90、120 秒 | 采用服务端默认值，通常为 60 秒 |
+| Adventure 2.0 | 60 至 180 秒（含两端）的任意整数，125 秒有效 | 默认 60 秒 |
+
+时长规则取决于世界绑定的模型和目标环境是否已开放该模型。设置中的 SDK 应用路由按模式固定，游玩控件依据进房返回的 `data.model` 选择。
+
+世界卡片显示创建模型。Adventure 1.0 提供跳跃、攻击、切换姿态和冲刺。Adventure 2.0 另有八个主体动作（挥手、点头、摇头、鼓掌、坐下、站起、拾取、放下）和七个环境交互（骑马、骑自行车、骑摩托车、上下车、寻找掩体、切换车灯、按喇叭）。这 19 项均经 RTC 发送对应按键，实际效果取决于角色和场景，例如放下物品需要角色已持有物品。旧服务省略模型时沿用原有控件。遇到尚未适配的模型，仍可使用移动、镜头和文本输入。
+
+「游玩」和「历史」各自保留模式筛选和时间排序。选择「最新优先」时，列表先显示首批记录，滚动到底部会继续加载。选择「最早优先」时，Demo 会读完所选模式的各页再排序，因为接口按从新到旧分页。世界按创建时间排序，体验记录按开始时间排序（缺失时使用结束时间），无有效时间的记录排在末尾。
 
 SDK 通过结构化 `raw` 返回失败原因时，Demo 按 `errorCode` 映射安全的中英文提示，不直接展示原始诊断文案。暂停、恢复和回溯等待期间禁用重复操作，收到对应的 paused/running 回调后才结束等待；请求失败后保留待确认状态，可重试同一操作或结束体验。
 
 临时 API Key 仅为了 Demo 便利保存在 App 私有存储中，为空或即将过期时会在开始 Travel 前自动刷新。
 
 对于运行中的 ScriptList Travel，App 请求三方服务端的 `POST /server-api/travels/update-script`，由三方服务端在服务端完成更新。这不是 Android SDK API，客户端也不能直接调用上游 OpenAPI；每次 update 必须提交完整 ScriptList，且必须包含恰好 45 个 `acts`。
+
+## 本次验证范围（2026-12-03）
+
+- **Android 真机**使用同源 Demo 和模拟会话逐个点验，1.0 的 4 个、2.0 的 19 个预设按钮均发出预期键值。2.0 卡片接受 125 秒，拦截 181 秒。使用本地测试网关还验证了删除第三页记录后保留列表位置、断网后的筛选排序，以及后台历史分页超时不会打断游玩页。
+- **新加坡预发**使用同一个 2.0 世界，通过匹配的预发应用和地区调用真实入场接口。服务端回传本局模型、获准时长 125 秒及 RTC 配置，随后正常退场。Android 真机用公开 SDK 的默认应用路由访问共享试用入口时，换票成功，入场返回 `400000`。这次对照同时变更了应用和地区，无法据此单独判断原因。
+- **正式环境**的账号入场、RTC 视频首帧以及 19 个动作在对应场景中的画面效果，本次尚未验证。
 
 ## 本地 HTTP
 
@@ -97,5 +114,5 @@ SDK 通过结构化 `raw` 返回失败原因时，Demo 按 `errorCode` 映射安
 
 - `gateway/` 演示三方服务端 `/server-api/*` 调用。
 - `sdk/` 只薄封装 `HappyOyster` 公开入口。
-- `happyoyster-sdk-demo-android` 从 Maven Central 引入 `cn.happyoyster:opensdk:0.2.3`。
+- `happyoyster-sdk-demo-android` 从 Maven Central 引入 `cn.happyoyster:opensdk:0.3.0`。
 - Android App 不包含三方服务端；生产 App 必须接入以合适服务端语言实现、且具备安全防护的自有三方服务端。

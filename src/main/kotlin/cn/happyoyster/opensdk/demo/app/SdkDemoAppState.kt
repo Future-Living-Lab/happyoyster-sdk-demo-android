@@ -7,8 +7,10 @@ import android.os.Environment
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.AdventureCommand
 import cn.happyoyster.opensdk.HappyOysterListener
 import cn.happyoyster.opensdk.SDKError
@@ -38,12 +40,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -65,6 +64,8 @@ internal class SdkDemoAppState(
     private val scope: CoroutineScope,
     private val store: SdkDemoConfigStore,
     private val sdkSession: DemoSdkSession,
+    private val worldQuery: () -> DemoListQuery,
+    private val historyQuery: () -> DemoListQuery,
 ) {
     var config by mutableStateOf(store.load())
         private set
@@ -72,8 +73,14 @@ internal class SdkDemoAppState(
         private set
     var error by mutableStateOf<SdkDemoError?>(null)
         private set
+    val screenError get() = visibleDemoError(error, selectedTab.takeIf { activeTravel == null }, listErrors)
 
     var worlds by mutableStateOf<List<DemoWorld>>(emptyList())
+        private set
+    // A new query uses the shared cache until the gateway returns its first window.
+    private var listedWorldIds by mutableStateOf<Set<String>?>(null)
+    val visibleWorlds get() = visibleWorldRows(worlds, listedWorldIds, retainedCreatedWorldIds, deletedWorldIds)
+    var worldPageStatus by mutableStateOf(DemoPageStatus.Complete)
         private set
     var refreshingWorlds by mutableStateOf(false)
         private set
@@ -83,6 +90,9 @@ internal class SdkDemoAppState(
         private set
 
     var travels by mutableStateOf<List<DemoTravel>>(emptyList())
+        private set
+    private var travelCache = DemoTravelListCache()
+    var travelPageStatus by mutableStateOf(DemoPageStatus.Complete)
         private set
     var refreshingTravels by mutableStateOf(false)
         private set
@@ -115,7 +125,9 @@ internal class SdkDemoAppState(
         private set
 
     var createForm by mutableStateOf(CreateWorldForm())
-    var directingInstruct by mutableStateOf("Add a golden bridge and move closer.")
+    var instructText by mutableStateOf("")
+    var sendingInstruct by mutableStateOf(false)
+        private set
     var rewindToSec by mutableStateOf("8")
     var updateScriptPresetId by mutableStateOf<String?>(null)
     var updateScriptDraft by mutableStateOf("")
@@ -135,7 +147,14 @@ internal class SdkDemoAppState(
     private var awaitingFailureDetail = false
     private val worldBuildJobs = mutableMapOf<String, Job>()
     private val retainedCreatedWorldIds = mutableSetOf<String>()
+    private val deletedWorldIds = mutableSetOf<String>()
     private var gatewayEpoch = 0L
+    private var worldPager: DemoListPager<DemoWorld>? = null
+    private var travelPager: DemoListPager<DemoTravel>? = null
+    private var worldListJob: Job? = null
+    private var travelListJob: Job? = null
+    private val listErrors = mutableStateMapOf<DemoTab, SdkDemoError>()
+    private val loadingWorldDetailIds = mutableSetOf<String>()
     private var coverRequestedWorldIds by mutableStateOf<Set<String>>(emptySet())
     private var artifactRequestedTravelIds by mutableStateOf<Set<String>>(emptySet())
     private val inaccessibleWorldDetailIds = mutableSetOf<String>()
@@ -241,9 +260,20 @@ internal class SdkDemoAppState(
         )
         if (environmentChanged || !config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
             gatewayEpoch += 1
+            worldListJob?.cancel()
+            travelListJob?.cancel()
+            worldPager = null
+            travelPager = null
+            listedWorldIds = null
+            travelCache = DemoTravelListCache()
+            listErrors.clear()
+            worldPageStatus = DemoPageStatus.Complete
+            travelPageStatus = DemoPageStatus.Complete
+            loadingWorldDetailIds.clear()
             worldBuildJobs.values.forEach { it.cancel() }
             worldBuildJobs.clear()
             retainedCreatedWorldIds.clear()
+            deletedWorldIds.clear()
             worlds = emptyList()
             travels = emptyList()
             refreshingWorlds = false
@@ -298,31 +328,62 @@ internal class SdkDemoAppState(
         store.save(next)
     }
 
-    fun refreshWorlds(showResultToast: Boolean = false) {
-        if (refreshingWorlds) return
-        val epoch = gatewayEpoch
-        refreshingWorlds = true
-        scope.launch {
-            error = null
-            coverRequestedWorldIds = emptySet()
+    fun refreshWorlds(showResultToast: Boolean = false, preserveWindow: Boolean = false) {
+        val query = worldQuery()
+        val previous = worldPager
+        if (!preserveWindow && refreshingWorlds && previous?.query == query) return
+        worldListJob?.cancel()
+        if (previous?.query != query) listedWorldIds = null
+        val windowSize = if (preserveWindow) {
+            maxOf(previous?.windowSize ?: 0, visibleWorlds.count {
+                query.filter.kind == null || it.mode.toWorldKindOrNull() == query.filter.kind
+            })
+        } else 0
+        worldPager = DemoListPager(query, DemoWorld::encryptedWorldId, DemoWorld::mode, DemoWorld::createdAt,
+            initialWindowSize = windowSize,
+            fetch = { mode, page, size -> requireGatewayClient().listWorlds(mode, page, size) })
+        listErrors.remove(DemoTab.Play)
+        if (viewingTab(DemoTab.Play)) error = null
+        coverRequestedWorldIds = emptySet()
+        refreshingWorlds = !preserveWindow
+        loadWorldPage(showResultToast)
+    }
+
+    fun loadMoreWorlds() {
+        if (worldPageStatus == DemoPageStatus.More || worldPageStatus == DemoPageStatus.Retry) loadWorldPage()
+    }
+
+    private fun loadWorldPage(showResultToast: Boolean = false) {
+        val pager = worldPager ?: return
+        val previousError = listErrors[DemoTab.Play]
+        worldPageStatus = DemoPageStatus.Loading
+        worldListJob = scope.launch {
             SdkDemoLog.gatewayCall(
                 label = "GET /server-api/worlds",
-                render = { "count=${it.size}" },
-            ) { requireGatewayClient().listWorlds() }
-                .onSuccess { incoming ->
-                    if (gatewayEpoch != epoch) return@onSuccess
-                    worlds = mergeWorldListSnapshot(worlds, incoming, retainedCreatedWorldIds)
-                    retainedCreatedWorldIds.removeAll(incoming.map { it.encryptedWorldId }.toSet())
-                    worlds.filter { it.needsBuildTracking() }.forEach(::trackWorldBuild)
-                    coverRefreshKey += 1
-                    if (showResultToast) toast(R.string.refresh_worlds_success)
+                render = { "count=${it.items.size}, hasMore=${it.hasMore}" },
+            ) { pager.loadNext() }
+                .onSuccess { page ->
+                    if (worldPager !== pager) return@onSuccess
+                    val listed = page.items.mapTo(mutableSetOf()) { it.encryptedWorldId } - deletedWorldIds
+                    listedWorldIds = listed
+                    if (listErrors[DemoTab.Play] === previousError) listErrors.remove(DemoTab.Play)
+                    worlds = mergeWorldListSnapshot(
+                        worlds, page.items, retainedCreatedWorldIds, deletedWorldIds,
+                        complete = !page.hasMore, selectedMode = pager.query.filter.kind,
+                    )
+                    retainedCreatedWorldIds.removeAll(listed)
+                    visibleWorlds.filter { it.needsBuildTracking() }.forEach(::trackWorldBuild)
+                    if (refreshingWorlds) coverRefreshKey += 1
+                    worldPageStatus = if (page.hasMore) DemoPageStatus.More else DemoPageStatus.Complete
+                    if (showResultToast && viewingTab(DemoTab.Play)) toast(R.string.refresh_worlds_success)
                 }
                 .onFailure {
-                    if (gatewayEpoch != epoch) return@onFailure
-                    report(R.string.action_load_worlds, it)
-                    if (showResultToast) toast(R.string.refresh_worlds_failed, long = true)
+                    if (worldPager !== pager) return@onFailure
+                    worldPageStatus = DemoPageStatus.Retry
+                    report(R.string.action_load_worlds, it, DemoTab.Play)
+                    if (showResultToast && viewingTab(DemoTab.Play)) toast(R.string.refresh_worlds_failed, long = true)
                 }
-            if (gatewayEpoch == epoch) refreshingWorlds = false
+            if (worldPager === pager) refreshingWorlds = false
         }
     }
 
@@ -350,7 +411,7 @@ internal class SdkDemoAppState(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (cause: Exception) {
-                if (gatewayEpoch == epoch) report(R.string.action_load_worlds, cause)
+                if (gatewayEpoch == epoch) report(R.string.action_load_worlds, cause, DemoTab.Play)
             } finally {
                 if (worldBuildJobs[worldId] === currentCoroutineContext()[Job]) worldBuildJobs.remove(worldId)
             }
@@ -400,36 +461,53 @@ internal class SdkDemoAppState(
     }
 
     fun refreshTravels(clearError: Boolean = true, showResultToast: Boolean = false) {
-        if (refreshingTravels) return
-        val epoch = gatewayEpoch
+        val query = historyQuery()
+        if (refreshingTravels && travelPager?.query == query) return
+        travelListJob?.cancel()
+        if (travelPager?.query != query) travels = travelCache.matching(query)
+        travelPager = DemoListPager(query, DemoTravel::encryptedTravelId, DemoTravel::mode,
+            time = { it.createdAt ?: it.endedAt },
+            fetch = { mode, page, size -> requireGatewayClient().listTravels(mode, page, size) })
+        if (clearError) {
+            listErrors.remove(DemoTab.History)
+            if (viewingTab(DemoTab.History)) error = null
+            artifactPendingTravelIds = emptySet()
+            artifactFailedTravelIds = emptySet()
+            artifactRequestedTravelIds = emptySet()
+        }
         refreshingTravels = true
-        scope.launch {
-            try {
-                if (clearError) {
-                    error = null
-                    artifactPendingTravelIds = emptySet()
-                    artifactFailedTravelIds = emptySet()
-                    artifactRequestedTravelIds = emptySet()
+        loadTravelPage(showResultToast)
+    }
+
+    fun loadMoreTravels() {
+        if (travelPageStatus == DemoPageStatus.More || travelPageStatus == DemoPageStatus.Retry) loadTravelPage()
+    }
+
+    private fun loadTravelPage(showResultToast: Boolean = false) {
+        val pager = travelPager ?: return
+        val previousError = listErrors[DemoTab.History]
+        travelPageStatus = DemoPageStatus.Loading
+        travelListJob = scope.launch {
+            SdkDemoLog.gatewayCall(
+                label = "GET /server-api/travels",
+                render = { "count=${it.items.size}, hasMore=${it.hasMore}" },
+            ) { pager.loadNext() }
+                .onSuccess { page ->
+                    if (travelPager !== pager) return@onSuccess
+                    if (listErrors[DemoTab.History] === previousError) listErrors.remove(DemoTab.History)
+                    travelCache.remember(page, pager.query)
+                    travels = page.items
+                    if (refreshingTravels) artifactRefreshKey += 1
+                    travelPageStatus = if (page.hasMore) DemoPageStatus.More else DemoPageStatus.Complete
+                    if (showResultToast && viewingTab(DemoTab.History)) toast(R.string.refresh_travels_success)
                 }
-                SdkDemoLog.gatewayCall(
-                    label = "GET /server-api/travels",
-                    render = { "count=${it.size}" },
-                ) { requireGatewayClient().listTravels() }
-                    .onSuccess { incoming ->
-                        if (gatewayEpoch != epoch) return@onSuccess
-                        travels = incoming
-                        artifactRefreshKey += 1
-                        loadWorldDetailsForTravels(incoming, epoch)
-                        if (gatewayEpoch == epoch && showResultToast) toast(R.string.refresh_travels_success)
-                    }
-                    .onFailure {
-                        if (gatewayEpoch != epoch) return@onFailure
-                        report(R.string.action_load_travels, it)
-                        if (showResultToast) toast(R.string.refresh_travels_failed, long = true)
-                    }
-            } finally {
-                if (gatewayEpoch == epoch) refreshingTravels = false
-            }
+                .onFailure {
+                    if (travelPager !== pager) return@onFailure
+                    travelPageStatus = DemoPageStatus.Retry
+                    report(R.string.action_load_travels, it, DemoTab.History)
+                    if (showResultToast && viewingTab(DemoTab.History)) toast(R.string.refresh_travels_failed, long = true)
+                }
+            if (travelPager === pager) refreshingTravels = false
         }
     }
 
@@ -475,7 +553,7 @@ internal class SdkDemoAppState(
                     } else {
                         artifactFailedTravelIds = artifactFailedTravelIds + travelId
                         artifactRequestedTravelIds = artifactRequestedTravelIds - travelId
-                        if (showError) report(R.string.action_load_artifacts, it)
+                        if (showError) report(R.string.action_load_artifacts, it, DemoTab.History)
                     }
                 }
             if (gatewayEpoch == epoch) artifactLoadingTravelIds = artifactLoadingTravelIds - travelId
@@ -549,6 +627,7 @@ internal class SdkDemoAppState(
                 ) {
                     requireGatewayClient().createWorld(
                         kind = form.worldKind,
+                        model = form.worldModel,
                         prompt = form.prompt,
                         firstFrameImageUrl = form.firstFrameImageUrl,
                         cameraView = form.cameraView,
@@ -626,14 +705,19 @@ internal class SdkDemoAppState(
                 .onSuccess {
                     if (gatewayEpoch != epoch) return@onSuccess
                     retainedCreatedWorldIds -= world.encryptedWorldId
+                    deletedWorldIds += world.encryptedWorldId
+                    listedWorldIds = listedWorldIds?.minus(world.encryptedWorldId)
                     worldBuildJobs.remove(world.encryptedWorldId)?.cancel()
                     worlds = worlds.filterNot { it.encryptedWorldId == world.encryptedWorldId }
+                    // Deletion shifts offset pagination, including pages already in flight.
+                    val filter = worldQuery().filter.kind
+                    if (filter == null || filter == world.mode.toWorldKindOrNull()) refreshWorlds(preserveWindow = true)
                 }
                 .onFailure { if (gatewayEpoch == epoch) report(R.string.action_delete_world, it) }
         }
     }
 
-    fun startTravel(world: DemoWorld) {
+    fun startTravel(world: DemoWorld, maxExperienceTimeSec: Int?) {
         if (startingTravel || activeTravel != null) return
         val epoch = gatewayEpoch
         startingTravel = true
@@ -660,9 +744,9 @@ internal class SdkDemoAppState(
                     }.getOrThrow()
                     ensureGatewayEpoch(epoch)
                     val started = SdkDemoLog.sdkCall(
-                        label = "HappyOyster.startTravel(ticket)",
-                        render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
-                    ) { sdkSession.startTravel(credential.ticket) }.getOrThrow()
+                        label = "HappyOyster.startTravel(ticket, maxExperienceTimeSec=$maxExperienceTimeSec)",
+                        render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, maxExperienceTimeSec=${it.maxExperienceTimeSec}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
+                    ) { sdkSession.startTravel(credential.ticket, maxExperienceTimeSec) }.getOrThrow()
                     try {
                         ensureGatewayEpoch(epoch)
                         val worldWithCover = world.withFirstFrame(started.firstFrame)
@@ -681,6 +765,7 @@ internal class SdkDemoAppState(
                     }
                 }.rethrowCancellation().onSuccess {
                     activeTravel = it
+                    instructText = if (it.data.mode == ModeValue.Adventure) "" else localizedContext.getString(R.string.story_instruct_example)
                     travelStatus = TravelStatusValue.Init
                     travelTransition = travelTransition.clear()
                     endingTravel = false
@@ -736,13 +821,25 @@ internal class SdkDemoAppState(
     }
 
     fun sendInstruct() {
+        val travel = activeTravel ?: return
+        val content = instructText.trim()
+        if (content.isEmpty() || sendingInstruct || endingTravel || pausing || recovering || !travel.data.canSendText(travelStatus)) return
+        sendingInstruct = true
+        error = null
         scope.launch {
-            error = null
-            SdkDemoLog.sdkCall(
-                label = "HappyOyster.sendInstruct(...)",
-                render = { "accepted=${it.accepted}" },
-            ) { sdkSession.sendInstruct(directingInstruct.trim()) }
-                .onFailure { report(R.string.action_send_instruct, it) }
+            try {
+                if (activeTravel !== travel || endingTravel) return@launch
+                val result = SdkDemoLog.sdkCall(
+                    label = "HappyOyster.sendInstruct(...)",
+                    render = { "accepted=${it.accepted}" },
+                ) { sdkSession.sendInstruct(content) }
+                if (activeTravel !== travel || endingTravel) return@launch
+                result.onSuccess {
+                    toast(if (it.accepted) R.string.instruct_received else R.string.instruct_not_received)
+                }.onFailure { report(R.string.action_send_instruct, it) }
+            } finally {
+                if (activeTravel === travel) sendingInstruct = false
+            }
         }
     }
 
@@ -797,6 +894,8 @@ internal class SdkDemoAppState(
 
     private fun leaveTravelScreen() {
         activeTravel = null
+        instructText = ""
+        sendingInstruct = false
         travelStatus = null
         travelTransition = travelTransition.clear()
         endingTravel = false
@@ -817,54 +916,34 @@ internal class SdkDemoAppState(
         if (sdkListenerRegistered) sdkSession.updateToken(next.token)
     }
 
-    private suspend fun loadWorldDetailsForTravels(incoming: List<DemoTravel>, epoch: Long) {
-        val worldRefs = incoming
-            .mapNotNull { travel -> travel.encryptedWorldId?.let { it to travel.mode } }
-            .distinctBy { it.first }
-            .filterNot { (worldId, _) -> worldId in worldDetailsById || worldId in inaccessibleWorldDetailIds }
-        if (worldRefs.isEmpty()) return
-        val client = requireGatewayClient()
-        val inaccessibleBefore = inaccessibleWorldDetailIds.size
-        val details = supervisorScope {
-            worldRefs.map { (worldId, worldMode) ->
-                async {
-                    runCatching {
-                        val mode = requireNotNull(worldMode.toWorldKindOrNull()) { "Unsupported world mode: $worldMode" }
-                        worldDetailRequestLimiter.withPermit {
-                            ensureGatewayEpoch(epoch)
-                            client.getWorldDetail(worldId, mode).copy(mode = mode.worldMode)
-                        }
-                    }.rethrowCancellation()
-                        .onSuccess {
-                            SdkDemoLog.add(SdkDemoLogKind.GATEWAY, "GET /server-api/worlds/detail", "status=${it.status}")
-                        }
-                        .onFailure { cause ->
-                            if (gatewayEpoch != epoch) return@onFailure
-                            if ((cause as? DemoGatewayException)?.code == 403001) {
-                                inaccessibleWorldDetailIds += worldId
-                            } else {
-                                SdkDemoLog.add(
-                                    SdkDemoLogKind.ERROR,
-                                    "world detail load",
-                                    cause.sdkDemoLogString(),
-                                )
-                            }
-                        }
-                        .getOrNull()
+    fun loadHistoryWorldDetail(travel: DemoTravel) {
+        val worldId = travel.encryptedWorldId ?: return
+        val mode = travel.mode.toWorldKindOrNull() ?: return
+        val client = gatewayClient ?: return
+        if (worldId in worldDetailsById || worldId in inaccessibleWorldDetailIds || !loadingWorldDetailIds.add(worldId)) return
+        val epoch = gatewayEpoch
+        scope.launch {
+            try {
+                val world = worldDetailRequestLimiter.withPermit {
+                    ensureGatewayEpoch(epoch)
+                    client.getWorldDetail(worldId, mode).copy(mode = mode.worldMode)
                 }
-            }.awaitAll().filterNotNull()
+                ensureGatewayEpoch(epoch)
+                worldDetailsById = worldDetailsById + (worldId to world)
+                SdkDemoLog.add(SdkDemoLogKind.GATEWAY, "GET /server-api/worlds/detail", "status=${world.status}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (cause: Exception) {
+                if (gatewayEpoch != epoch) return@launch
+                if ((cause as? DemoGatewayException)?.code == 403001) {
+                    inaccessibleWorldDetailIds += worldId
+                } else {
+                    SdkDemoLog.add(SdkDemoLogKind.ERROR, "world detail load", cause.sdkDemoLogString())
+                }
+            } finally {
+                if (gatewayEpoch == epoch) loadingWorldDetailIds -= worldId
+            }
         }
-        if (gatewayEpoch != epoch) return
-        val inaccessibleCount = inaccessibleWorldDetailIds.size - inaccessibleBefore
-        if (inaccessibleCount > 0) {
-            SdkDemoLog.add(
-                SdkDemoLogKind.INFO,
-                "historical world details unavailable",
-                "count=$inaccessibleCount, code=403001",
-            )
-        }
-        if (details.isEmpty()) return
-        worldDetailsById = worldDetailsById + details.associateBy { it.encryptedWorldId }
     }
 
     private fun ensureGatewayEpoch(epoch: Long) {
@@ -877,21 +956,24 @@ internal class SdkDemoAppState(
     private fun requireGatewayClient(): DemoGatewayClient =
         gatewayClient ?: throw IllegalArgumentException(localizedContext.getString(R.string.missing_gateway_base_url))
 
-    private fun setError(@StringRes actionResId: Int, cause: Throwable) {
+    private fun setError(@StringRes actionResId: Int, cause: Throwable, tab: DemoTab? = null) {
         val detail = when (cause) {
             is SDKError -> cause.sdkDemoMessage(localizedContext)
             is DemoGatewayException -> cause.sdkDemoMessage(localizedContext)
             else -> localizedContext.getString(R.string.gateway_error_generic)
         }
-        error = SdkDemoError.Action(actionResId, detail)
+        val failure = SdkDemoError.Action(actionResId, detail)
+        if (tab == null) error = failure else listErrors[tab] = failure
     }
 
     fun dismissError() {
-        error = null
+        if (error != null) error = null else listErrors.remove(selectedTab)
     }
 
-    private fun report(@StringRes actionResId: Int, cause: Throwable) {
-        setError(actionResId, cause)
+    private fun viewingTab(tab: DemoTab) = activeTravel == null && selectedTab == tab
+
+    private fun report(@StringRes actionResId: Int, cause: Throwable, tab: DemoTab? = null) {
+        setError(actionResId, cause, tab)
         SdkDemoLog.add(
             SdkDemoLogKind.ERROR,
             localizedContext.getString(actionResId),
@@ -921,4 +1003,20 @@ internal class SdkDemoAppState(
             if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
         ).show()
     }
+}
+
+internal fun visibleDemoError(
+    global: SdkDemoError?,
+    tab: DemoTab?,
+    listErrors: Map<DemoTab, SdkDemoError>,
+): SdkDemoError? = global ?: tab?.let(listErrors::get)
+
+internal fun visibleWorldRows(
+    cached: List<DemoWorld>,
+    window: Set<String>?,
+    retained: Set<String>,
+    deleted: Set<String>,
+): List<DemoWorld> = cached.filter { world ->
+    val id = world.encryptedWorldId
+    id !in deleted && (window == null || id in window || id in retained)
 }

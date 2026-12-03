@@ -1,12 +1,35 @@
 package cn.happyoyster.opensdk.demo.app
 
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
+import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class DemoWorldBuildTest {
+    @Test fun partialAndFilteredSnapshotsPreserveOtherWorldsAndExcludeConfirmedDeletes() {
+        val other = DemoWorld("other", mode = "story")
+        val stale = DemoWorld("stale", mode = "wander")
+        val created = DemoWorld("created", mode = "wander")
+        val deleted = DemoWorld("deleted", mode = "wander")
+        val cached = listOf(other, stale, created, deleted)
+        val retained = setOf("created")
+        val partial = mergeWorldListSnapshot(cached, listOf(deleted), retained, setOf("deleted"), complete = false)
+        assertEquals(listOf(other, stale, created), partial)
+        val complete = mergeWorldListSnapshot(partial, listOf(deleted), retained, setOf("deleted"), selectedMode = WorldKind.Wander)
+        assertEquals(listOf(other, created), complete)
+    }
+
+    @Test fun partialWorldRefreshKeepsTheLastReportedModel() {
+        val cached = DemoWorld("world", model = "original")
+        val legacy = DemoWorld("world")
+        val merged = mergeWorldListSnapshot(listOf(cached), listOf(legacy), emptySet()).single()
+        assertEquals("original", merged.model)
+        val updated = mergeWorldListSnapshot(listOf(merged), listOf(legacy.copy(model = "updated")), emptySet())
+        assertEquals("updated", updated.single().model)
+    }
+
     @Test fun laggingListCannotRemoveNewWorldOrRegressConfirmedBuild() {
         val ready = DemoWorld("created", status = "ready", firstFrame = "https://example.com/ready.png")
         val unrelated = DemoWorld("removed", status = "ready")

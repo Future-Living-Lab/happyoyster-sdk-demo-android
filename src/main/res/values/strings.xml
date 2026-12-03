@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="world_model_input">世界模型（可选）</string>
+    <string name="world_model_default_hint">留空使用当前模式的服务端默认模型。</string>
+    <string name="world_model_value">世界模型：%1$s</string>
     <string name="app_name">Happy Oyster SDK Demo</string>
     <string name="status_sdk_error">SDK 错误 %1$d：%2$s</string>
     <string name="status_error_message">%1$s 失败：%2$s</string>
@@ -207,4 +210,30 @@
     <string name="sdk_error_unknown">SDK 错误 %1$d。</string>
     <string name="travel_status_recovering">恢复中</string>
     <string name="artifact_video_load_failed">视频加载失败，请重试。</string>
+    <string name="travel_session_model">本局模型：%1$s</string>
+    <string name="travel_model_unreported">服务端未返回</string>
+    <string name="adventure_switch_stance">切换姿态</string>
+    <string name="adventure_wave">挥手</string>
+    <string name="adventure_nod">点头</string>
+    <string name="adventure_shake_head">摇头</string>
+    <string name="adventure_clap">鼓掌</string>
+    <string name="adventure_sit_down">坐下</string>
+    <string name="adventure_stand_up">站起</string>
+    <string name="adventure_pick_up">拾取</string>
+    <string name="adventure_put_down">放下</string>
+    <string name="adventure_ride_horse">骑马</string>
+    <string name="adventure_ride_bicycle">骑自行车</string>
+    <string name="adventure_ride_motorcycle">骑摩托车</string>
+    <string name="adventure_enter_exit_car">上下车</string>
+    <string name="adventure_take_cover">寻找掩体</string>
+    <string name="adventure_car_lights">切换车灯</string>
+    <string name="adventure_car_horn">按喇叭</string>
+    <string name="adventure_duration_label">体验时长（秒，可选）</string>
+    <string name="adventure_duration_hint">输入整数秒数。留空使用服务端默认时长。</string>
+    <string name="adventure_duration_v2_hint">可填 60–180 的任意整数。留空使用服务端默认时长。</string>
+    <string name="adventure_duration_effective">本局获准时长：%1$d 秒</string>
+    <string name="travel_text_instruction">文本指令</string>
+    <string name="instruct_received">服务端已受理指令</string>
+    <string name="story_instruct_example">添加一座金色的桥，让镜头靠近。</string>
+    <string name="instruct_not_received">服务端未受理指令</string>
 </resources>

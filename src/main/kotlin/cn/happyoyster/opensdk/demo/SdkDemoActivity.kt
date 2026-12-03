@@ -34,12 +34,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import cn.happyoyster.opensdk.demo.app.SdkDemoAppState
 import cn.happyoyster.opensdk.demo.app.SdkDemoError
+import cn.happyoyster.opensdk.demo.app.DemoListQuery
 import cn.happyoyster.opensdk.demo.app.DemoTab
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfigStore
 import cn.happyoyster.opensdk.demo.features.create.CreateTab
 import cn.happyoyster.opensdk.demo.features.history.HistoryTab
 import cn.happyoyster.opensdk.demo.features.play.PlayTab
 import cn.happyoyster.opensdk.demo.features.profile.ProfileTab
+import cn.happyoyster.opensdk.demo.features.travel.TravelControls
 import cn.happyoyster.opensdk.demo.features.travel.TravelScreen
 import cn.happyoyster.opensdk.demo.sdk.DemoSdkSession
 import cn.happyoyster.opensdk.demo.ui.ErrorBanner
@@ -108,6 +110,8 @@ private fun SdkDemoApp() {
             scope = scope,
             store = SdkDemoConfigStore(appContext),
             sdkSession = DemoSdkSession(appContext),
+            worldQuery = { DemoListQuery(worldModeFilter, worldTimeOrder) },
+            historyQuery = { DemoListQuery(historyModeFilter, historyTimeOrder) },
         )
     }
     val localizedContext = remember(context, state.config.language) {
@@ -133,29 +137,35 @@ private fun SdkDemoApp() {
                     errorMessage = state.error?.message(),
                     onDismissError = state::dismissError,
                     travel = travel,
-                    status = state.travelStatus,
-                    pausing = state.pausing,
-                    transition = state.travelTransition,
-                    recovering = state.recovering,
-                    ending = state.endingTravel,
-                    directingInstruct = state.directingInstruct,
-                    rewindToSec = state.rewindToSec,
-                    scriptListPresets = state.scriptListPresets,
-                    updateScriptPresetId = state.updateScriptPresetId,
-                    updateScriptDraft = state.updateScriptDraft,
-                    updatingScript = state.updatingScript,
-                    onInstructChange = { state.directingInstruct = it },
-                    onRewindChange = { state.rewindToSec = it },
-                    onCommand = state::sendCommand,
-                    onSendInstruct = state::sendInstruct,
-                    onUpdatePresetSelect = state::selectUpdateScriptPreset,
-                    onUpdateScriptDraftChange = { state.updateScriptDraft = it },
-                    onUpdateScript = state::updateScript,
-                    onPause = state::pauseTravel,
-                    onResume = state::resumeTravel,
-                    onRewind = state::rewindTravel,
-                    onEnd = state::endTravel,
-                )
+                ) { modifier ->
+                    TravelControls(
+                        modifier = modifier,
+                        travel = travel,
+                        status = state.travelStatus,
+                        pausing = state.pausing,
+                        transition = state.travelTransition,
+                        recovering = state.recovering,
+                        ending = state.endingTravel,
+                        instructText = state.instructText,
+                        sendingInstruct = state.sendingInstruct,
+                        rewindToSec = state.rewindToSec,
+                        scriptListPresets = state.scriptListPresets,
+                        updateScriptPresetId = state.updateScriptPresetId,
+                        updateScriptDraft = state.updateScriptDraft,
+                        updatingScript = state.updatingScript,
+                        onInstructChange = { state.instructText = it },
+                        onRewindChange = { state.rewindToSec = it },
+                        onCommand = state::sendCommand,
+                        onSendInstruct = state::sendInstruct,
+                        onUpdatePresetSelect = state::selectUpdateScriptPreset,
+                        onUpdateScriptDraftChange = { state.updateScriptDraft = it },
+                        onUpdateScript = state::updateScript,
+                        onPause = state::pauseTravel,
+                        onResume = state::resumeTravel,
+                        onRewind = state::rewindTravel,
+                        onEnd = state::endTravel,
+                    )
+                }
             } else {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -174,7 +184,7 @@ private fun SdkDemoApp() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (state.selectedTab != DemoTab.Play) {
-                            ErrorBanner(state.error?.message(), state::dismissError)
+                            ErrorBanner(state.screenError?.message(), state::dismissError)
                         }
                         when (state.selectedTab) {
                             DemoTab.Create -> CreateTab(
@@ -185,17 +195,29 @@ private fun SdkDemoApp() {
                                 onCreate = state::createWorld,
                             )
                             DemoTab.Play -> PlayTab(
-                                errorMessage = state.error?.message(),
+                                errorMessage = state.screenError?.message(),
                                 onDismissError = state::dismissError,
-                                worlds = state.worlds,
+                                worlds = state.visibleWorlds,
                                 modeFilter = worldModeFilter,
                                 timeOrder = worldTimeOrder,
-                                onModeFilterChange = { worldModeFilter = it },
-                                onTimeOrderChange = { worldTimeOrder = it },
+                                onModeFilterChange = {
+                                    if (worldModeFilter != it) {
+                                        worldModeFilter = it
+                                        state.selectTab(DemoTab.Play)
+                                    }
+                                },
+                                onTimeOrderChange = {
+                                    if (worldTimeOrder != it) {
+                                        worldTimeOrder = it
+                                        state.selectTab(DemoTab.Play)
+                                    }
+                                },
                                 language = state.config.language,
                                 coverRefreshKey = state.coverRefreshKey,
                                 loadingCoverWorldIds = state.coverLoadingWorldIds,
                                 refreshing = state.refreshingWorlds,
+                                pageStatus = state.worldPageStatus,
+                                onLoadMore = state::loadMoreWorlds,
                                 onRefresh = { state.refreshWorlds(showResultToast = true) },
                                 onStart = state::startTravel,
                                 onDelete = state::deleteWorld,
@@ -205,8 +227,18 @@ private fun SdkDemoApp() {
                                 travels = state.travels,
                                 modeFilter = historyModeFilter,
                                 timeOrder = historyTimeOrder,
-                                onModeFilterChange = { historyModeFilter = it },
-                                onTimeOrderChange = { historyTimeOrder = it },
+                                onModeFilterChange = {
+                                    if (historyModeFilter != it) {
+                                        historyModeFilter = it
+                                        state.selectTab(DemoTab.History)
+                                    }
+                                },
+                                onTimeOrderChange = {
+                                    if (historyTimeOrder != it) {
+                                        historyTimeOrder = it
+                                        state.selectTab(DemoTab.History)
+                                    }
+                                },
                                 artifactsByTravelId = state.artifactsByTravelId,
                                 artifactLoadingTravelIds = state.artifactLoadingTravelIds,
                                 artifactPendingTravelIds = state.artifactPendingTravelIds,
@@ -215,6 +247,9 @@ private fun SdkDemoApp() {
                                 worldDetailsById = state.worldDetailsById,
                                 language = state.config.language,
                                 refreshing = state.refreshingTravels,
+                                pageStatus = state.travelPageStatus,
+                                onLoadMore = state::loadMoreTravels,
+                                onLoadWorldDetail = state::loadHistoryWorldDetail,
                                 onRefresh = { state.refreshTravels(showResultToast = true) },
                                 onLoadArtifacts = { state.loadTravelArtifacts(it, showError = true) },
                                 onDownloadVideo = state::downloadVideo,

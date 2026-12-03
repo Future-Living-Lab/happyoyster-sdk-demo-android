@@ -55,6 +55,7 @@ internal data class TempApiKey(
 @Serializable
 internal data class CreateWorldRequest(
     val mode: Int,
+    val model: String? = null,
     val async: Boolean = true,
     val prompt: String? = null,
     val perspective: String? = null,
@@ -134,7 +135,11 @@ internal data class DemoWorld(
     val errorMessage: String? = null,
     @Serializable(with = WorldModeSerializer::class)
     val mode: String = "unknown",
+    val model: String? = null,
     val prompt: String? = null,
+    val resolution: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
     @JsonNames("first_frame")
     val firstFrame: String? = null,
     @JsonNames("first_frame_image_url")
@@ -241,6 +246,8 @@ internal data class PageInfo(
     val hasMore: Boolean = false,
 )
 
+internal data class DemoPage<T>(val items: List<T>, val hasMore: Boolean)
+
 @Serializable
 internal data class WorldIdRequest(
     val encryptedWorldId: String,
@@ -321,6 +328,10 @@ internal fun DemoWorld.mergeFrom(incoming: DemoWorld): DemoWorld =
         errorCode = incoming.errorCode ?: errorCode,
         errorMessage = incoming.errorMessage ?: errorMessage,
         mode = incoming.mode.takeIf { it.toWorldKindOrNull() != null } ?: mode,
+        model = incoming.model ?: model,
+        resolution = incoming.resolution ?: resolution,
+        width = incoming.width ?: width,
+        height = incoming.height ?: height,
         prompt = incoming.prompt ?: prompt,
         firstFrame = incoming.firstFrame ?: firstFrame,
         firstFrameImageUrl = incoming.firstFrameImageUrl ?: firstFrameImageUrl,

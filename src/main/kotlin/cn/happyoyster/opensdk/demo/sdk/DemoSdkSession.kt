@@ -47,8 +47,8 @@ internal class DemoSdkSession(
         HappyOyster.removeListener(listener)
     }
 
-    suspend fun startTravel(ticket: String): StartTravelData =
-        HappyOyster.startTravel(ticket)
+    suspend fun startTravel(ticket: String, maxExperienceTimeSec: Int?): StartTravelData =
+        HappyOyster.startTravel(ticket, maxExperienceTimeSec)
 
     suspend fun pauseTravel(): TravelStateData =
         HappyOyster.pauseTravel()

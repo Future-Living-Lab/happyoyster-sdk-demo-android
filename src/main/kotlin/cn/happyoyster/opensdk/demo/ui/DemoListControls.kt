@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +37,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.demo.R
+import cn.happyoyster.opensdk.demo.app.DemoPageStatus
+
+@Composable
+internal fun DemoListFooter(status: DemoPageStatus, onLoadMore: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+        when (status) {
+            DemoPageStatus.More -> LaunchedEffect(Unit) { onLoadMore() }
+            DemoPageStatus.Loading -> CircularProgressIndicator(Modifier.size(24.dp))
+            DemoPageStatus.Retry -> DemoOutlinedButton(onClick = onLoadMore) {
+                Text(stringResource(R.string.travel_retry))
+            }
+            DemoPageStatus.Complete -> Unit
+        }
+    }
+}
 
 @Composable
 internal fun DemoListControls(

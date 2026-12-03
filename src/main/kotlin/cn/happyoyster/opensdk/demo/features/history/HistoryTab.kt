@@ -23,6 +23,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import cn.happyoyster.opensdk.demo.R
+import cn.happyoyster.opensdk.demo.app.DemoPageStatus
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import cn.happyoyster.opensdk.demo.gateway.ArtifactMedia
 import cn.happyoyster.opensdk.demo.gateway.DemoTravel
@@ -53,12 +55,12 @@ import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
 import cn.happyoyster.opensdk.demo.ui.SdkDemoSuccessColor
 import cn.happyoyster.opensdk.demo.ui.DemoListControls
+import cn.happyoyster.opensdk.demo.ui.DemoListFooter
 import cn.happyoyster.opensdk.demo.ui.DemoModeFilter
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
 import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
 import cn.happyoyster.opensdk.demo.ui.DemoTimeOrder
 import cn.happyoyster.opensdk.demo.ui.StatusBadge
-import cn.happyoyster.opensdk.demo.ui.filterAndSortDemoRecords
 import cn.happyoyster.opensdk.demo.ui.readableSdkDemoDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,19 +79,17 @@ internal fun HistoryTab(
     onTimeOrderChange: (DemoTimeOrder) -> Unit,
     language: SdkDemoLanguage,
     refreshing: Boolean,
+    pageStatus: DemoPageStatus,
+    onLoadMore: () -> Unit,
+    onLoadWorldDetail: (DemoTravel) -> Unit,
     onRefresh: () -> Unit,
     onLoadArtifacts: (DemoTravel) -> Unit,
     onDownloadVideo: (String) -> Unit,
 ) {
-    val displayedRecords = remember(travels, modeFilter, timeOrder, worldDetailsById) {
-        travels.filterAndSortDemoRecords(
-            filter = modeFilter,
-            order = timeOrder,
-            mode = { it.mode ?: it.encryptedWorldId?.let(worldDetailsById::get)?.mode },
-            time = { it.createdAt ?: it.endedAt },
-        )
-    }
     val listState = rememberLazyListState()
+    val visibleTravelIds by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() }
+    }
     LaunchedEffect(modeFilter, timeOrder) { listState.scrollToItem(0) }
     val pullRefreshState = rememberPullToRefreshState()
     val refreshContentOffsetPx = with(LocalDensity.current) { RefreshIndicatorOffset.toPx() }
@@ -119,7 +119,7 @@ internal fun HistoryTab(
                     .graphicsLayer { translationY = contentTranslationY },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (displayedRecords.isEmpty() && !refreshing) {
+                if (travels.isEmpty() && !refreshing && pageStatus == DemoPageStatus.Complete) {
                     item {
                         DemoCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -132,8 +132,12 @@ internal fun HistoryTab(
                         }
                     }
                 }
-                items(displayedRecords, key = { it.encryptedTravelId }) { travel ->
+                items(travels, key = { it.encryptedTravelId }) { travel ->
                     val world = travel.encryptedWorldId?.let(worldDetailsById::get)
+                    val visible = travel.encryptedTravelId in visibleTravelIds
+                    LaunchedEffect(visible, travel.encryptedWorldId, travel.mode, artifactRefreshKey) {
+                        if (visible && world == null) onLoadWorldDetail(travel)
+                    }
                     val travelName = world?.displayName ?: stringResource(R.string.travel_record_title)
                     val media = artifactsByTravelId[travel.encryptedTravelId]?.video?.original
                     val loadingArtifact = travel.encryptedTravelId in artifactLoadingTravelIds
@@ -197,6 +201,9 @@ internal fun HistoryTab(
                             }
                         }
                     }
+                }
+                if (!refreshing && pageStatus != DemoPageStatus.Complete) {
+                    item { DemoListFooter(pageStatus, onLoadMore) }
                 }
             }
         }

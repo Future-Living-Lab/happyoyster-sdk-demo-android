@@ -91,28 +91,29 @@ internal fun CreateTab(
                 OptionRow(stringResource(R.string.mode_label)) {
                     SelectButton(stringResource(R.string.mode_wander), form.worldKind == WorldKind.Wander) {
                         if (form.worldKind != WorldKind.Wander) {
-                            onFormChange(
-                                form.copy(
-                                    worldKind = WorldKind.Wander,
-                                    storyCreationModel = StoryCreationModel.Simple,
-                                ).clearScriptListFields(),
-                            )
+                            onFormChange(form.switchWorldKind(WorldKind.Wander))
                         }
                     }
                     SelectButton(stringResource(R.string.mode_story), form.worldKind == WorldKind.Story) {
                         if (form.worldKind != WorldKind.Story) {
-                            onFormChange(form.copy(worldKind = WorldKind.Story, storyCreationModel = StoryCreationModel.Simple)
-                                .clearScriptListFields())
+                            onFormChange(form.switchWorldKind(WorldKind.Story))
                         }
                     }
                     SelectButton(stringResource(R.string.mode_acting), form.worldKind == WorldKind.Acting) {
                         if (form.worldKind != WorldKind.Acting) {
-                            onFormChange(form.copy(worldKind = WorldKind.Acting, storyCreationModel = StoryCreationModel.Simple)
-                                .clearScriptListFields())
+                            onFormChange(form.switchWorldKind(WorldKind.Acting))
                         }
                     }
                 }
                 if (form.worldKind == WorldKind.Wander) {
+                    OutlinedTextField(
+                        value = form.worldModel,
+                        onValueChange = { onFormChange(form.copy(worldModel = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.world_model_input)) },
+                        supportingText = { Text(stringResource(R.string.world_model_default_hint)) },
+                    )
                     OptionRow(stringResource(R.string.camera_label)) {
                         CameraView.entries.forEach { item ->
                             SelectButton(item.labelResource(), form.cameraView == item) {

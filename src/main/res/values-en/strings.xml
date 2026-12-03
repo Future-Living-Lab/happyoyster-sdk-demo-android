@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="world_model_input">World model (optional)</string>
+    <string name="world_model_default_hint">Leave blank to use the server default for this mode.</string>
+    <string name="world_model_value">World model: %1$s</string>
     <string name="app_name">Happy Oyster SDK Demo</string>
     <string name="status_sdk_error">SDK error %1$d: %2$s</string>
     <string name="status_error_message">%1$s failed: %2$s</string>
@@ -207,4 +210,30 @@
     <string name="sdk_error_unknown">SDK error %1$d.</string>
     <string name="travel_status_recovering">Resuming</string>
     <string name="artifact_video_load_failed">Could not load the video. Please try again.</string>
+    <string name="travel_session_model">Session model: %1$s</string>
+    <string name="travel_model_unreported">Not reported by the server</string>
+    <string name="adventure_switch_stance">Switch stance</string>
+    <string name="adventure_wave">Wave</string>
+    <string name="adventure_nod">Nod</string>
+    <string name="adventure_shake_head">Shake head</string>
+    <string name="adventure_clap">Clap</string>
+    <string name="adventure_sit_down">Sit down</string>
+    <string name="adventure_stand_up">Stand up</string>
+    <string name="adventure_pick_up">Pick up</string>
+    <string name="adventure_put_down">Put down</string>
+    <string name="adventure_ride_horse">Ride horse</string>
+    <string name="adventure_ride_bicycle">Ride bicycle</string>
+    <string name="adventure_ride_motorcycle">Ride motorcycle</string>
+    <string name="adventure_enter_exit_car">Enter/exit car</string>
+    <string name="adventure_take_cover">Take cover</string>
+    <string name="adventure_car_lights">Toggle lights</string>
+    <string name="adventure_car_horn">Honk horn</string>
+    <string name="adventure_duration_label">Duration in seconds (optional)</string>
+    <string name="adventure_duration_hint">Enter whole seconds, or leave blank for the server default.</string>
+    <string name="adventure_duration_v2_hint">Enter any whole number from 60 to 180, or leave blank for the server default.</string>
+    <string name="adventure_duration_effective">Granted duration: %1$d seconds</string>
+    <string name="travel_text_instruction">Text instruction</string>
+    <string name="instruct_received">The server accepted the instruction.</string>
+    <string name="story_instruct_example">Add a golden bridge and move closer.</string>
+    <string name="instruct_not_received">The server did not accept the instruction.</string>
 </resources>

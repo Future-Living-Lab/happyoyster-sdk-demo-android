@@ -2,7 +2,6 @@ package cn.happyoyster.opensdk.demo.ui
 
 import android.content.Context
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.LocaleList
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -18,25 +17,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import cn.happyoyster.opensdk.SDKError
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
+import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import cn.happyoyster.opensdk.demo.gateway.mergeFrom
+import cn.happyoyster.opensdk.demo.gateway.toWorldKindOrNull
 import cn.happyoyster.opensdk.demo.sdk.travelFailureCode
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** A dialog gets its own Android context. Preserve the language selected in the app. */
+@Composable
+internal fun DemoDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onDismissRequest) {
+        CompositionLocalProvider(LocalContext provides context, content = content)
+    }
+}
 
 @Composable
 internal fun OptionRow(label: String, content: @Composable RowScope.() -> Unit) {
@@ -48,23 +58,6 @@ internal fun OptionRow(label: String, content: @Composable RowScope.() -> Unit) 
             content = content,
         )
     }
-}
-
-@Composable
-internal fun AdventureModelPicker(model: String, onChange: (String) -> Unit) {
-    OptionRow(stringResource(R.string.world_model_input)) {
-        SelectButton(stringResource(R.string.adventure_10), model == ADVENTURE_MODEL) {
-            onChange(ADVENTURE_MODEL)
-        }
-        SelectButton(stringResource(R.string.adventure_15), model == ADVENTURE_15_MODEL) {
-            onChange(ADVENTURE_15_MODEL)
-        }
-    }
-    Text(
-        text = stringResource(R.string.world_model_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable
@@ -89,7 +82,35 @@ internal fun SelectButton(label: String, selected: Boolean, onClick: () -> Unit)
 /** Green used for success-like statuses (world ready / travel completed). */
 internal val SdkDemoSuccessColor = Color(0xFF237B60)
 
-/** Rounded status pill shared by the world and travel lists. */
+@Composable
+internal fun recordModeTitle(mode: String?): String = stringResource(
+    when (mode.toWorldKindOrNull()) {
+        WorldKind.Wander -> R.string.adventure_15
+        WorldKind.Story -> R.string.mode_story
+        WorldKind.Acting -> R.string.mode_acting
+        null -> R.string.mode_unknown
+    },
+)
+
+@Composable
+internal fun RecordStatusBadge(status: String?) {
+    val colors = MaterialTheme.colorScheme
+    val (label, color) = when (status?.lowercase()) {
+        "ready" -> R.string.world_status_ready to SdkDemoSuccessColor
+        "building", "generating", "processing" -> R.string.world_status_building to colors.tertiary
+        "completed" -> R.string.travel_status_completed to SdkDemoSuccessColor
+        "failed" -> R.string.record_status_failed to colors.error
+        "running" -> R.string.travel_status_running to colors.primary
+        "paused" -> R.string.travel_status_paused to colors.tertiary
+        "pending" -> R.string.travel_status_pending to colors.tertiary
+        else -> null to colors.onSurfaceVariant
+    }
+    val display = label?.let { stringResource(it) }
+        ?: status?.takeIf(String::isNotBlank)
+        ?: stringResource(R.string.status_unknown)
+    StatusBadge(display, color)
+}
+
 @Composable
 internal fun StatusBadge(label: String, color: Color) {
     Surface(
@@ -195,13 +216,7 @@ internal fun Context.withSdkDemoLanguage(language: SdkDemoLanguage): Context {
 }
 
 internal fun String.isHttpUrl(): Boolean {
-    val uri = Uri.parse(trim())
-    return (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()
-}
-
-internal fun String.isApiHost(): Boolean {
     val value = trim()
-    if (value.isBlank() || value.any(Char::isWhitespace)) return false
-    if (value.contains("://") || value.contains('/')) return false
-    return Uri.parse("https://$value").host == value
+    return (value.startsWith("http://", true) || value.startsWith("https://", true)) &&
+        value.toHttpUrlOrNull() != null
 }

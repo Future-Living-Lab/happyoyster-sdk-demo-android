@@ -30,6 +30,10 @@ internal data class DemoTravelTransition(
         else -> this
     }
 
+    fun canUpdateScript(status: TravelStatusValue?, ending: Boolean, updating: Boolean): Boolean =
+        !ending && !updating && operation == null &&
+            (status == TravelStatusValue.Running || status == TravelStatusValue.Pending)
+
     fun canStart(next: Operation, status: TravelStatusValue?): Boolean {
         if (operation != null) return false
         return when (next) {

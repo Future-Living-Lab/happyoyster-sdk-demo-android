@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DemoTravelTransitionTest {
+    @Test fun scriptUpdatesCannotRaceWithExitOrAPendingTransition() {
+        val idle = DemoTravelTransition()
+        val running = TravelStatusValue.Running
+        assertTrue(idle.canUpdateScript(running, ending = false, updating = false))
+        assertTrue(idle.canUpdateScript(TravelStatusValue.Pending, ending = false, updating = false))
+        assertFalse(idle.canUpdateScript(TravelStatusValue.Paused, ending = false, updating = false))
+        assertFalse(idle.canUpdateScript(running, ending = true, updating = false))
+        assertFalse(idle.canUpdateScript(running, ending = false, updating = true))
+        Operation.entries.forEach {
+            assertFalse(idle.begin(it).canUpdateScript(running, ending = false, updating = false))
+        }
+    }
+
     @Test fun pauseAcceptanceKeepsControlsLockedUntilPausedCallback() {
         val pending = DemoTravelTransition().begin(Operation.Pause)
         val accepted = pending.accepted(pending.epoch)

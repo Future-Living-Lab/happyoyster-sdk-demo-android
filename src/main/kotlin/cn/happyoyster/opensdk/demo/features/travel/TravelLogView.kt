@@ -29,64 +29,43 @@ import cn.happyoyster.opensdk.demo.app.SdkDemoLog
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogEntry
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogKind
 import cn.happyoyster.opensdk.demo.ui.DemoCard
+import cn.happyoyster.opensdk.demo.ui.DemoDialog
 
 @Composable
-internal fun TravelLogView(
-    modifier: Modifier = Modifier,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-) {
+internal fun TravelLogView(onDismiss: () -> Unit) {
+    val entries = SdkDemoLog.entries
     val listState = rememberLazyListState()
     val context = LocalContext.current
-    LaunchedEffect(SdkDemoLog.entries.size) {
-        if (expanded && SdkDemoLog.entries.isNotEmpty()) {
-            listState.animateScrollToItem(SdkDemoLog.entries.lastIndex)
-        }
+    LaunchedEffect(entries.lastOrNull()) {
+        if (entries.isNotEmpty()) listState.scrollToItem(entries.lastIndex)
     }
-    DemoCard(modifier = modifier) {
-        Column(Modifier.fillMaxWidth()) {
+    DemoDialog(onDismissRequest = onDismiss) {
+        DemoCard(Modifier.fillMaxSize(0.95f)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.sdk_call_log), style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(
-                        enabled = SdkDemoLog.entries.isNotEmpty(),
-                        onClick = {
-                            context.copyLogToClipboard(SdkDemoLog.entries.toClipboardText())
-                        },
-                    ) {
-                        Text(stringResource(R.string.copy_log))
-                    }
-                    TextButton(onClick = SdkDemoLog::clear) {
-                        Text(stringResource(R.string.clear_log))
-                    }
-                    TextButton(onClick = onToggleExpanded) {
-                        Text(
-                            stringResource(
-                                if (expanded) {
-                                    R.string.collapse_log
-                                } else {
-                                    R.string.expand_log
-                                },
-                            ),
-                        )
-                    }
-                }
+                Text(
+                    stringResource(R.string.sdk_call_log),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.collapse_log)) }
             }
-            if (expanded) {
-                HorizontalDivider()
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(SdkDemoLog.entries) { entry ->
-                        TravelLogEntryRow(entry)
-                    }
+            HorizontalDivider()
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                items(entries) { entry -> TravelLogEntryRow(entry) }
+            }
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(enabled = entries.isNotEmpty(), onClick = { context.copyLogToClipboard(entries.toClipboardText()) }) {
+                    Text(stringResource(R.string.copy_log))
+                }
+                TextButton(enabled = entries.isNotEmpty(), onClick = SdkDemoLog::clear) {
+                    Text(stringResource(R.string.clear_log))
                 }
             }
         }

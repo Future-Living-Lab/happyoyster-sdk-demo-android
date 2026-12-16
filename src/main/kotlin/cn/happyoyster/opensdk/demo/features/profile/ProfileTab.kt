@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,23 +17,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
-import cn.happyoyster.opensdk.demo.ui.AdventureModelPicker
+import cn.happyoyster.opensdk.demo.config.isApiHost
+import cn.happyoyster.opensdk.demo.config.isGatewayUrl
 import cn.happyoyster.opensdk.demo.ui.OptionRow
 import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
 import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
 import cn.happyoyster.opensdk.demo.ui.SelectButton
-import cn.happyoyster.opensdk.demo.ui.isApiHost
-import cn.happyoyster.opensdk.demo.ui.isHttpUrl
 
 @Composable
 internal fun ProfileTab(
     config: SdkDemoConfig,
-    onAdventureModelChange: (String) -> Unit,
+    applying: Boolean,
+    canApply: Boolean,
     onConfigChange: (SdkDemoConfig) -> Unit,
     onApplyConfiguration: (gatewayBaseUrl: String, sdkApiHost: String) -> Unit,
 ) {
@@ -43,7 +45,10 @@ internal fun ProfileTab(
     var sdkApiHostDraft by remember(config.sdkApiHost) {
         mutableStateOf(config.sdkApiHost)
     }
-    val configDraftValid = gatewayBaseUrlDraft.isHttpUrl() && sdkApiHostDraft.isApiHost()
+    val gatewayValid = gatewayBaseUrlDraft.isGatewayUrl()
+    val hostValid = sdkApiHostDraft.isApiHost()
+    val gatewayError = gatewayBaseUrlDraft.isNotBlank() && !gatewayValid
+    val hostError = sdkApiHostDraft.isNotBlank() && !hostValid
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -52,13 +57,6 @@ internal fun ProfileTab(
             title = stringResource(R.string.config_title),
             description = stringResource(R.string.config_description),
         )
-        if (!configDraftValid) {
-            Text(
-                text = stringResource(R.string.config_required_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
         DemoCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.environment), fontWeight = FontWeight.SemiBold)
@@ -67,14 +65,26 @@ internal fun ProfileTab(
                     onValueChange = { gatewayBaseUrlDraft = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.gateway_base_url)) },
-                    supportingText = { Text(stringResource(R.string.gateway_base_url_help)) },
+                    singleLine = true,
+                    enabled = !applying,
+                    isError = gatewayError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    supportingText = {
+                        Text(stringResource(if (gatewayError) R.string.gateway_url_invalid else R.string.gateway_base_url_help))
+                    },
                 )
                 OutlinedTextField(
                     value = sdkApiHostDraft,
                     onValueChange = { sdkApiHostDraft = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.sdk_api_host)) },
-                    supportingText = { Text(stringResource(R.string.sdk_api_host_help)) },
+                    singleLine = true,
+                    enabled = !applying,
+                    isError = hostError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                    supportingText = {
+                        Text(stringResource(if (hostError) R.string.sdk_host_invalid else R.string.sdk_api_host_help))
+                    },
                 )
                 DemoButton(
                     onClick = {
@@ -83,16 +93,15 @@ internal fun ProfileTab(
                             sdkApiHostDraft.trim(),
                         )
                     },
-                    enabled = configDraftValid,
+                    enabled = canApply && gatewayValid && hostValid,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.apply_configuration))
+                    Text(stringResource(if (applying) R.string.applying_configuration else R.string.apply_configuration))
                 }
             }
         }
         DemoCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AdventureModelPicker(config.adventureModel, onAdventureModelChange)
                 OptionRow(stringResource(R.string.language)) {
                     SelectButton(
                         label = stringResource(R.string.language_chinese),

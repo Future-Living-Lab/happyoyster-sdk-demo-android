@@ -12,14 +12,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,8 @@ import cn.happyoyster.opensdk.demo.ui.ErrorBanner
 import cn.happyoyster.opensdk.demo.ui.SdkDemoTabBar
 import cn.happyoyster.opensdk.demo.ui.SdkDemoTheme
 import cn.happyoyster.opensdk.demo.ui.DemoModeFilter
+import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
+import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
 import cn.happyoyster.opensdk.demo.ui.DemoTimeOrder
 import cn.happyoyster.opensdk.demo.ui.withSdkDemoLanguage
 
@@ -94,9 +97,9 @@ private fun SdkDemoError.message(): String =
 
 @Composable
 private fun SdkDemoApp() {
-    var worldModeFilter by rememberSaveable { mutableStateOf(DemoModeFilter.All) }
+    var worldModeFilter by rememberSaveable { mutableStateOf(DemoModeFilter.Wander) }
     var worldTimeOrder by rememberSaveable { mutableStateOf(DemoTimeOrder.NewestFirst) }
-    var historyModeFilter by rememberSaveable { mutableStateOf(DemoModeFilter.All) }
+    var historyModeFilter by rememberSaveable { mutableStateOf(DemoModeFilter.Wander) }
     var historyTimeOrder by rememberSaveable { mutableStateOf(DemoTimeOrder.NewestFirst) }
     val context = LocalContext.current
     val activityResultRegistryOwner = checkNotNull(LocalActivityResultRegistryOwner.current) {
@@ -112,6 +115,10 @@ private fun SdkDemoApp() {
             sdkSession = DemoSdkSession(appContext),
             worldQuery = { DemoListQuery(worldModeFilter, worldTimeOrder) },
             historyQuery = { DemoListQuery(historyModeFilter, historyTimeOrder) },
+            showCreatedMode = { kind ->
+                worldModeFilter = DemoModeFilter.entries.first { it.kind == kind }
+                worldTimeOrder = DemoTimeOrder.NewestFirst
+            },
         )
     }
     val localizedContext = remember(context, state.config.language) {
@@ -120,9 +127,6 @@ private fun SdkDemoApp() {
 
     DisposableEffect(state) {
         onDispose { state.disposeSdkListener() }
-    }
-    LaunchedEffect(state.config.token) {
-        state.updateSdkToken()
     }
 
     CompositionLocalProvider(
@@ -183,14 +187,27 @@ private fun SdkDemoApp() {
                             .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (!state.config.configured && state.selectedTab != DemoTab.Profile) {
+                            val creating = state.selectedTab == DemoTab.Create
+                            if (!creating) {
+                                DemoPageHeader(
+                                    title = stringResource(if (state.selectedTab == DemoTab.Play) R.string.play_title else R.string.history_title),
+                                    description = stringResource(R.string.setup_required),
+                                )
+                            }
+                            DemoOutlinedButton(
+                                onClick = { state.selectTab(DemoTab.Profile) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.open_settings)) }
+                            if (!creating) return@Column
+                        }
                         if (state.selectedTab != DemoTab.Play) {
                             ErrorBanner(state.screenError?.message(), state::dismissError)
                         }
                         when (state.selectedTab) {
                             DemoTab.Create -> CreateTab(
                                 form = state.createForm,
-                                adventureModel = state.config.adventureModel,
-                                onAdventureModelChange = state::selectAdventureModel,
+                                canCreateWorld = state.config.configured && state.canChangeWorld,
                                 creating = state.creatingWorld,
                                 scriptListPresets = state.scriptListPresets,
                                 onFormChange = { state.createForm = it },
@@ -200,6 +217,8 @@ private fun SdkDemoApp() {
                                 errorMessage = state.screenError?.message(),
                                 onDismissError = state::dismissError,
                                 worlds = state.visibleWorlds,
+                                pendingAction = state.pendingAction,
+                                actionsEnabled = state.canChangeWorld,
                                 modeFilter = worldModeFilter,
                                 timeOrder = worldTimeOrder,
                                 onModeFilterChange = {
@@ -258,7 +277,8 @@ private fun SdkDemoApp() {
                             )
                             DemoTab.Profile -> ProfileTab(
                                 config = state.config,
-                                onAdventureModelChange = state::selectAdventureModel,
+                                applying = state.applyingConfiguration,
+                                canApply = state.canChangeWorld,
                                 onConfigChange = state::persist,
                                 onApplyConfiguration = state::applyEndpointConfiguration,
                             )

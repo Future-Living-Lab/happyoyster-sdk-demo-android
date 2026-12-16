@@ -6,11 +6,11 @@ import cn.happyoyster.opensdk.CreationModelValue
 import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.TravelStatusValue
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
 import cn.happyoyster.opensdk.demo.gateway.CameraView
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
 import cn.happyoyster.opensdk.demo.gateway.StoryResolution
+import cn.happyoyster.opensdk.demo.gateway.TempApiKey
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import java.util.UUID
 
@@ -21,18 +21,36 @@ internal enum class DemoTab {
     Profile,
 }
 
+internal sealed interface PendingWorldAction {
+    val worldId: String
+    data class Enter(override val worldId: String) : PendingWorldAction
+    data class Delete(override val worldId: String) : PendingWorldAction
+}
+
 internal data class ActiveTravel(
     val world: DemoWorld,
     val data: StartTravelData,
     val videoView: SurfaceView,
 )
 
+internal fun TempApiKey.isFresh(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+    token.isNotBlank() && expiresAtSec > nowSec + 30L
+
+internal fun StartTravelData.matchesMode(kind: WorldKind): Boolean = when (kind) {
+    WorldKind.Wander -> mode == ModeValue.Adventure && model == kind.model
+    WorldKind.Story -> mode == ModeValue.Directing
+    WorldKind.Acting -> mode == ModeValue.Acting
+}
+
 internal val StartTravelData.supportsText: Boolean
     get() = creationModel != CreationModelValue.ScriptList && when (mode) {
-        ModeValue.Adventure -> model == ADVENTURE_15_MODEL
+        ModeValue.Adventure -> matchesMode(WorldKind.Wander)
         ModeValue.Directing, ModeValue.Acting -> true
         else -> false
     }
+
+internal fun String.isValidAdventureInstruction(): Boolean =
+    trim().let { it.codePointCount(0, it.length) in 1..2000 }
 
 internal fun StartTravelData.canSendText(status: TravelStatusValue?): Boolean =
     supportsText && (status == TravelStatusValue.Running ||

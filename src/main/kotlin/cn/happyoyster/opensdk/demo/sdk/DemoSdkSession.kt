@@ -35,10 +35,6 @@ internal class DemoSdkSession(
         HappyOyster.updateToken(token)
     }
 
-    fun updateToken(token: String) {
-        HappyOyster.updateToken(token)
-    }
-
     fun addListener(listener: HappyOysterListener) {
         HappyOyster.addListener(listener)
     }

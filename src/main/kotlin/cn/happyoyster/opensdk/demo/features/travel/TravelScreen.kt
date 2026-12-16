@@ -1,19 +1,38 @@
 package cn.happyoyster.opensdk.demo.features.travel
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.happyoyster.opensdk.ModeValue
+import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.ActiveTravel
 import cn.happyoyster.opensdk.demo.ui.ErrorBanner
+import cn.happyoyster.opensdk.demo.ui.DemoCard
 
 @Composable
 internal fun TravelScreen(
@@ -22,28 +41,94 @@ internal fun TravelScreen(
     travel: ActiveTravel,
     controls: @Composable (Modifier) -> Unit,
 ) {
-    var logExpanded by rememberSaveable(travel.data.encryptedTravelId) {
-        androidx.compose.runtime.mutableStateOf(travel.data.aspectRatio != "9:16")
+    key(travel.data.encryptedTravelId) {
+        Column(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ErrorBanner(errorMessage, onDismissError)
+            controls(Modifier.fillMaxWidth().weight(1f))
+        }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ErrorBanner(errorMessage, onDismissError)
-        TravelVideoView(travel.videoView, travel.data.aspectRatio)
-        TravelLogView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (logExpanded) Modifier.weight(1f) else Modifier),
-            expanded = logExpanded,
-            onToggleExpanded = { logExpanded = !logExpanded },
-        )
-        controls(
-            Modifier
-                .fillMaxWidth()
-                .then(if (logExpanded) Modifier.heightIn(max = 300.dp) else Modifier.weight(1f)),
-        )
+}
+
+/** Keep the player, status and exit action outside the scrollable controls. */
+@Composable
+internal fun TravelStage(
+    modifier: Modifier,
+    travel: ActiveTravel,
+    toolbar: @Composable () -> Unit,
+    actions: @Composable (Dp) -> Unit,
+) {
+    var logOpen by rememberSaveable { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        val wide = maxWidth >= 540.dp && maxWidth > maxHeight
+        val videoHeightLimit = maxHeight * 0.38f
+        val player: @Composable (Modifier) -> Unit = { playerModifier ->
+            Column(playerModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TravelHeader(travel, onOpenLog = { logOpen = true })
+                TravelVideoView(
+                    videoView = travel.videoView,
+                    aspectRatio = travel.data.aspectRatio,
+                    modifier = if (wide) Modifier.weight(1f) else Modifier.heightIn(max = videoHeightLimit),
+                )
+                toolbar()
+            }
+        }
+        val panel: @Composable (Modifier) -> Unit = { panelModifier ->
+            DemoCard(panelModifier) {
+                BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
+                    val panelHeight = maxHeight
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        actions(panelHeight)
+                    }
+                }
+            }
+        }
+        if (wide) {
+            val controlsWidth = (maxWidth * 0.45f).coerceIn(296.dp, 460.dp)
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                player(Modifier.weight(1f).fillMaxHeight())
+                panel(Modifier.width(controlsWidth).fillMaxHeight())
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                player(Modifier.fillMaxWidth())
+                panel(Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    }
+    if (logOpen) TravelLogView(onDismiss = { logOpen = false })
+}
+
+@Composable
+private fun TravelHeader(travel: ActiveTravel, onOpenLog: () -> Unit) {
+    val model = if (travel.data.mode == ModeValue.Adventure) {
+        travel.data.model?.takeIf(String::isNotBlank) ?: stringResource(R.string.travel_model_unreported)
+    } else {
+        travel.data.mode.rawValue
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                travel.world.displayName ?: stringResource(R.string.travel_title),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                model,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onClick = onOpenLog) {
+            Text(stringResource(R.string.sdk_call_log), style = MaterialTheme.typography.labelMedium)
+        }
     }
 }

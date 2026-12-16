@@ -7,25 +7,26 @@ import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.TravelStatusValue
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.canSendText
+import cn.happyoyster.opensdk.demo.app.isValidAdventureInstruction
 import cn.happyoyster.opensdk.demo.app.supportsText
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import cn.happyoyster.opensdk.demo.features.play.isValidAdventureDuration
+import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdventureControlsTest {
+    private val idle = AdventureCommand("None", "None", "None")
+    private val forward = TravelControlAction(R.string.forward, AdventureCommandDimension.Translation, "W")
+    private val jump = adventureInteractionActions.single { it.value == "JUMP" }
+
+    private fun AdventurePadState.holdAction(action: TravelControlAction): AdventurePadState.Press =
+        requireNotNull(press(action)).also { hold(it) }
+
     @Test
     fun presetsMatchTheReportedModelExactly() {
-        val original = mapOf(
-            "SPACE" to R.string.jump,
-            "J" to R.string.attack,
-            "K" to R.string.adventure_switch_stance,
-            "L" to R.string.sprint,
-        )
-        val current = mapOf(
+        val expected = mapOf(
             "ATTACK" to R.string.attack,
             "JUMP" to R.string.jump,
             "SPRINT" to R.string.sprint,
@@ -38,61 +39,155 @@ class AdventureControlsTest {
             "LIGHTS_ON" to R.string.adventure_car_lights,
             "HONK" to R.string.adventure_car_horn,
         )
-        for ((model, expected) in listOf(
-            "happyoyster-1.0-adventure" to original,
-            "happyoyster-1.5-adventure" to current,
-            null to original,
-            " " to original,
-        )) {
-            val actions = adventureInteractionActions(model)
-            assertEquals(expected.size, actions.size)
-            assertEquals(expected, actions.associate { it.value to it.labelRes })
-            assertTrue(actions.all { it.dimension == AdventureCommandDimension.Interaction })
-        }
-        assertTrue(adventureInteractionActions("future-adventure-model").isEmpty())
+        val actions = adventureInteractionActions
+        assertEquals(expected.size, actions.size)
+        assertEquals(expected, actions.associate { it.value to it.labelRes })
+        assertTrue(actions.all { it.dimension == AdventureCommandDimension.Interaction })
     }
 
     @Test
     fun combinedCommandsPreserveOtherHeldAxesOnRelease() {
-        val held = mutableMapOf(
-            AdventureCommandDimension.Translation to listOf("A", "W"),
-            AdventureCommandDimension.Rotation to listOf("Mouse_Up", "Mouse_Right"),
-            AdventureCommandDimension.Interaction to listOf("CLAP", "WAVE"),
-        )
-        assertEquals(AdventureCommand("W_A", "Mouse_Up_Right", "WAVE"), held.toAdventureCommand())
-        held[AdventureCommandDimension.Interaction] = listOf("CLAP")
-        held[AdventureCommandDimension.Rotation] = listOf("Mouse_Up")
-        assertEquals(AdventureCommand("W_A", "Mouse_Up", "CLAP"), held.toAdventureCommand())
-        held.remove(AdventureCommandDimension.Interaction)
-        assertEquals(AdventureCommand("W_A", "Mouse_Up", "None"), held.toAdventureCommand())
-        held.clear()
-        assertEquals(AdventureCommand("None", "None", "None"), held.toAdventureCommand())
+        val pad = AdventurePadState { _, _ -> true }
+        val left = pad.holdAction(TravelControlAction(R.string.left, AdventureCommandDimension.Translation, "A"))
+        val ahead = pad.holdAction(forward)
+        val up = pad.holdAction(TravelControlAction(R.string.rotate_up, AdventureCommandDimension.Rotation, "Mouse_Up"))
+        val right = pad.holdAction(TravelControlAction(R.string.rotate_right, AdventureCommandDimension.Rotation, "Mouse_Right"))
+        val clap = pad.holdAction(adventureInteractionActions.single { it.value == "CLAP" })
+        val wave = pad.holdAction(adventureInteractionActions.single { it.value == "WAVE" })
+        assertEquals(AdventureCommand("W_A", "Mouse_Up_Right", "WAVE"), pad.command)
+        pad.release(wave)
+        pad.release(right)
+        assertEquals(AdventureCommand("W_A", "Mouse_Up", "CLAP"), pad.command)
+        pad.release(clap)
+        assertEquals(AdventureCommand("W_A", "Mouse_Up", "None"), pad.command)
+        pad.release(left)
+        pad.release(up)
+        assertEquals(AdventureCommand("W", "None", "None"), pad.command)
+        pad.release(ahead)
+        assertEquals(idle, pad.command)
     }
 
     @Test
-    fun durationIsOptionalAndFollowsTheWorldModel() {
-        for (model in listOf(ADVENTURE_MODEL, ADVENTURE_15_MODEL, null)) {
-            assertTrue(isValidAdventureDuration(" ", model))
-            assertTrue(isValidAdventureDuration(" 60 ", model))
-            for (value in listOf("-1", "0", "59", "601", "125.0", "invalid", "2147483648")) {
-                assertFalse(isValidAdventureDuration(value, model))
-            }
-            for (seconds in 60..600) {
-                val allowed = model == ADVENTURE_15_MODEL || seconds in listOf(60, 90, 120)
-                assertEquals(allowed, isValidAdventureDuration(seconds.toString(), model))
-            }
+    fun focusLossOrLayoutChangeResetsAllHeldInputsOnceAndIgnoresOldReleases() {
+        val sent = mutableListOf<AdventureCommand>()
+        val pad = AdventurePadState { command, _ -> sent.add(command) }
+        val oldPress = pad.holdAction(forward)
+        val oldJump = pad.holdAction(jump)
+        sent.clear()
+        pad.reset(running = true)
+        pad.reset(running = true)
+        assertEquals(listOf(idle), sent)
+        assertFalse(pad.frame())
+        val newPress = pad.holdAction(forward)
+        pad.release(oldPress)
+        pad.release(oldJump)
+        assertTrue(pad.isPressed(forward))
+        assertEquals(AdventureCommand("W", "None", "None"), pad.command)
+        pad.release(newPress)
+        assertEquals(idle, sent.last())
+    }
+
+    @Test
+    fun disposalNeverSendsAfterTravelEndsOrForUnconfirmedTaps() {
+        val sent = mutableListOf<AdventureCommand>()
+        val pad = AdventurePadState { command, _ -> sent.add(command) }
+        pad.holdAction(forward)
+        val tap = requireNotNull(pad.press(jump))
+        sent.clear()
+        pad.reset(running = false)
+        pad.release(tap)
+        pad.hold(tap)
+        assertFalse(pad.frame())
+        assertEquals(idle, pad.command)
+        pad.press(jump)
+        pad.reset(running = true)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun failedFrameClearsThePadAndANewHoldRestartsStreaming() {
+        val sent = mutableListOf<AdventureCommand>()
+        var accept = true
+        val pad = AdventurePadState { command, _ ->
+            sent += command
+            accept
         }
+        val old = pad.holdAction(forward)
+        val firstLoop = pad.repeatKey
+        accept = false
+        assertFalse(pad.frame())
+        assertEquals(null, pad.repeatKey)
+        assertEquals(idle, pad.command)
+        assertFalse(pad.isPressed(forward))
+        assertFalse(pad.frame())
+        accept = true
+        pad.holdAction(forward)
+        pad.release(old)
+        assertTrue(pad.repeatKey !== firstLoop)
+        assertTrue(pad.frame())
+        assertEquals(AdventureCommand("W", "None", "None"), sent.last())
+    }
+
+    @Test
+    fun scrollingCancelsInteractionAndTapSurvivesTheSdkDispatchWindow() {
+        var now = 100L
+        val sent = mutableListOf<AdventureCommand>()
+        val pad = AdventurePadState(nowMs = { now }) { command, _ -> sent.add(command) }
+        val moving = AdventureCommand("W", "None", "None")
+        pad.holdAction(forward)
+        val cancelled = requireNotNull(pad.press(jump))
+        assertTrue(pad.frame())
+        pad.release(cancelled, cancelled = true)
+        assertEquals(listOf(moving, moving), sent)
+        val tap = requireNotNull(pad.press(jump))
+        assertTrue(pad.frame())
+        assertEquals(moving, sent.last())
+        sent.clear()
+        pad.release(tap)
+        for (elapsed in listOf(1, 16, 32, 42)) {
+            now = 100L + elapsed
+            assertTrue(pad.frame())
+        }
+        assertEquals(listOf(moving.copy(interaction = "JUMP")), sent)
+        now = 148L
+        assertTrue(pad.frame())
+        assertEquals(moving, sent.last())
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun holdingAnInteractionActivatesItOnlyAfterTheThreshold() {
+        val sent = mutableListOf<AdventureCommand>()
+        val pad = AdventurePadState { command, _ -> sent.add(command) }
+        val press = requireNotNull(pad.press(jump))
+        assertTrue(sent.isEmpty())
+        pad.hold(press)
+        assertTrue(pad.frame())
+        pad.release(press, cancelled = true)
+        val action = idle.copy(interaction = "JUMP")
+        assertEquals(listOf(action, action, idle), sent)
+        assertFalse(pad.frame())
+    }
+
+    @Test
+    fun durationIsOptionalAndAcceptsWholeSecondsFrom60To600() {
+        assertTrue(isValidAdventureDuration(" "))
+        assertTrue(isValidAdventureDuration(" 60 "))
+        for (value in listOf("-1", "0", "59", "601", "125.0", "invalid", "2147483648")) {
+            assertFalse(isValidAdventureDuration(value))
+        }
+        for (seconds in 60..600) assertTrue(isValidAdventureDuration(seconds.toString()))
     }
 
     @Test
     fun adventureTextRequiresARunningVersion15Session() {
         val travel = StartTravelData("travel", "world", ModeValue.Adventure)
-        for (model in listOf(null, ADVENTURE_MODEL, "future-adventure-model")) {
+        for (model in listOf(null, " ", "unknown", WorldKind.Story.model)) {
             val session = travel.copy(model = model)
             assertFalse(session.supportsText)
             assertFalse(session.canSendText(TravelStatusValue.Running))
         }
-        val current = travel.copy(model = ADVENTURE_15_MODEL)
+        val current = travel.copy(model = WorldKind.Wander.model)
         assertTrue(current.supportsText)
         assertTrue(current.canSendText(TravelStatusValue.Running))
         assertFalse(current.canSendText(TravelStatusValue.Paused))

@@ -8,16 +8,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -32,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -42,10 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.demo.R
+import cn.happyoyster.opensdk.demo.app.PendingWorldAction
 import cn.happyoyster.opensdk.demo.app.SdkDemoLog
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogKind
 import cn.happyoyster.opensdk.demo.app.DemoPageStatus
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
@@ -55,14 +57,14 @@ import cn.happyoyster.opensdk.demo.ui.OpenApiFailureKind
 import cn.happyoyster.opensdk.demo.ui.OpenApiFailureReason
 import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
-import cn.happyoyster.opensdk.demo.ui.SdkDemoSuccessColor
 import cn.happyoyster.opensdk.demo.ui.DemoListControls
 import cn.happyoyster.opensdk.demo.ui.DemoListFooter
 import cn.happyoyster.opensdk.demo.ui.DemoModeFilter
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
 import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
 import cn.happyoyster.opensdk.demo.ui.DemoTimeOrder
-import cn.happyoyster.opensdk.demo.ui.StatusBadge
+import cn.happyoyster.opensdk.demo.ui.RecordStatusBadge
+import cn.happyoyster.opensdk.demo.ui.recordModeTitle
 import cn.happyoyster.opensdk.demo.ui.filterAndSortDemoRecords
 import cn.happyoyster.opensdk.demo.ui.readableSdkDemoDateTime
 import coil.compose.AsyncImage
@@ -76,6 +78,8 @@ internal fun PlayTab(
     errorMessage: String?,
     onDismissError: () -> Unit,
     worlds: List<DemoWorld>,
+    pendingAction: PendingWorldAction?,
+    actionsEnabled: Boolean,
     modeFilter: DemoModeFilter,
     timeOrder: DemoTimeOrder,
     onModeFilterChange: (DemoModeFilter) -> Unit,
@@ -102,6 +106,27 @@ internal fun PlayTab(
     val listState = rememberLazyListState()
     val loadedCoverIds = remember { mutableStateMapOf<String, Boolean>() }
     val worldsById = remember(worlds) { worlds.associateBy { it.encryptedWorldId } }
+    var confirmingDeleteId by remember { mutableStateOf<String?>(null) }
+    confirmingDeleteId?.let { worldsById[it] }?.let { world ->
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { confirmingDeleteId = null },
+            title = { Text(context.getString(R.string.delete_world_title)) },
+            text = { Text(context.getString(R.string.delete_world_confirm, world.displayName ?: world.encryptedWorldId)) },
+            confirmButton = {
+                TextButton(
+                    enabled = actionsEnabled,
+                    onClick = {
+                        confirmingDeleteId = null
+                        onDelete(world)
+                    },
+                ) { Text(context.getString(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDeleteId = null }) { Text(context.getString(R.string.cancel)) }
+            },
+        )
+    }
     val visibleWorldIds by remember {
         derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
     }
@@ -160,6 +185,8 @@ internal fun PlayTab(
                 items(displayedRecords, key = { it.encryptedWorldId }) { world ->
                     WorldCard(
                         world = world,
+                        pending = pendingAction?.takeIf { it.worldId == world.encryptedWorldId },
+                        actionsEnabled = actionsEnabled,
                         language = language,
                         coverRefreshKey = coverRefreshKey,
                         loadingCover = world.encryptedWorldId in loadingCoverWorldIds,
@@ -168,7 +195,7 @@ internal fun PlayTab(
                             world.encryptedWorldId in visibleUnloadedImageIds,
                         onImageLoaded = { loadedCoverIds[world.encryptedWorldId] = true },
                         onStart = { seconds -> onStart(world, seconds) },
-                        onDelete = { onDelete(world) },
+                        onDelete = { confirmingDeleteId = world.encryptedWorldId },
                         onLoadCover = { onLoadCover(world) },
                     )
                 }
@@ -201,6 +228,8 @@ private fun EmptyWorldsCard(filtered: Boolean) {
 @Composable
 private fun WorldCard(
     world: DemoWorld,
+    pending: PendingWorldAction?,
+    actionsEnabled: Boolean,
     language: SdkDemoLanguage,
     coverRefreshKey: Int,
     loadingCover: Boolean,
@@ -226,20 +255,23 @@ private fun WorldCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    world.displayName ?: stringResource(R.string.world_generating_title),
+                    world.displayName ?: stringResource(if (world.isReady) R.string.untitled_world else R.string.world_generating_title),
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                WorldStatusBadge(world.status)
+                RecordStatusBadge(world.status)
             }
-            val imageModifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 7f)
-                .clip(MaterialTheme.shapes.small)
+            val previewSize = if (imageUrl.isNullOrBlank() && !loadingCover) {
+                Modifier.height(64.dp)
+            } else {
+                Modifier.aspectRatio(16f / 7f)
+            }
             Box(
-                modifier = imageModifier
+                modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFE9EEF5)),
+                    .then(previewSize)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
                 if (imageUrl.isNullOrBlank()) {
@@ -274,7 +306,7 @@ private fun WorldCard(
                     AsyncImage(
                         model = imageRequest,
                         contentDescription = world.displayName ?: stringResource(R.string.world_generating_title),
-                        modifier = imageModifier,
+                        modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         onSuccess = { onImageLoaded() },
                         onError = { onImageLoaded() },
@@ -283,17 +315,15 @@ private fun WorldCard(
                     CircularProgressIndicator()
                 }
             }
+            val dimensions = if (world.width != null && world.height != null) "${world.width} × ${world.height}" else null
             Text(
-                "${world.localizedModeLabel()} · ${world.createdAt.readableSdkDemoDateTime(language)}",
+                listOfNotNull(
+                    recordModeTitle(world.mode), world.resolution, dimensions,
+                    world.createdAt.readableSdkDemoDateTime(language).takeIf(String::isNotBlank),
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            world.model?.let { model ->
-                Text(stringResource(R.string.world_model_value, model), style = MaterialTheme.typography.bodySmall)
-            }
-            val dimensions = if (world.width != null && world.height != null) "${world.width} × ${world.height}" else null
-            val size = listOfNotNull(world.resolution, dimensions).joinToString(" · ")
-            if (size.isNotEmpty()) Text(size, style = MaterialTheme.typography.bodySmall)
             if (world.status.equals("failed", ignoreCase = true)) {
                 OpenApiFailureReason(
                     kind = OpenApiFailureKind.World,
@@ -302,18 +332,14 @@ private fun WorldCard(
             }
             val canSetDuration = world.isReady && world.mode.toWorldKindOrNull() == WorldKind.Wander
             var duration by rememberSaveable(world.encryptedWorldId) { mutableStateOf("") }
-            val validDuration = !canSetDuration || isValidAdventureDuration(duration, world.model)
+            val validDuration = !canSetDuration || isValidAdventureDuration(duration)
             if (canSetDuration) {
                 OutlinedTextField(
                     value = duration,
                     onValueChange = { duration = it },
                     label = { Text(stringResource(R.string.adventure_duration_label)) },
-                    supportingText = {
-                        val hint = if (world.model == ADVENTURE_15_MODEL) {
-                            R.string.adventure_duration_15_hint
-                        } else R.string.adventure_duration_hint
-                        Text(stringResource(hint))
-                    },
+                    supportingText = { Text(stringResource(R.string.adventure_duration_hint)) },
+                    enabled = actionsEnabled,
                     isError = !validDuration,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -323,46 +349,22 @@ private fun WorldCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DemoButton(
                     onClick = { onStart(if (canSetDuration) duration.trim().toIntOrNull() else null) },
-                    enabled = world.isReady && validDuration,
+                    enabled = actionsEnabled && world.isReady && validDuration,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(stringResource(R.string.start_travel))
+                    Text(stringResource(if (pending is PendingWorldAction.Enter) R.string.starting_travel else R.string.start_travel))
                 }
-                DemoOutlinedButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+                DemoOutlinedButton(onClick = onDelete, enabled = actionsEnabled) {
+                    Text(stringResource(if (pending is PendingWorldAction.Delete) R.string.deleting_world else R.string.delete))
+                }
             }
         }
     }
 }
 
-@Composable
-private fun WorldStatusBadge(label: String) {
-    val color = when {
-        label.equals("ready", ignoreCase = true) -> SdkDemoSuccessColor
-        label.equals("failed", ignoreCase = true) -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    StatusBadge(label = label, color = color)
-}
-
-internal fun isValidAdventureDuration(input: String, model: String?): Boolean {
-    if (input.isBlank()) return true
-    val seconds = input.trim().toIntOrNull() ?: return false
-    return if (model == ADVENTURE_15_MODEL) {
-        seconds in 60..600
-    } else {
-        seconds == 60 || seconds == 90 || seconds == 120
-    }
-}
+internal fun isValidAdventureDuration(input: String): Boolean =
+    input.isBlank() || input.trim().toIntOrNull()?.let { it in 60..600 } == true
 
 private fun DemoWorld.isPreviewGenerating(): Boolean =
     !status.equals("ready", ignoreCase = true) &&
         !status.equals("failed", ignoreCase = true)
-
-@Composable
-private fun DemoWorld.localizedModeLabel(): String =
-    when (modeLabel) {
-        "Story" -> stringResource(R.string.mode_story)
-        "Wander" -> stringResource(R.string.mode_wander)
-        "Acting" -> stringResource(R.string.mode_acting)
-        else -> stringResource(R.string.mode_unknown)
-    }

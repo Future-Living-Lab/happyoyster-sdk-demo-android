@@ -15,10 +15,10 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonPrimitive
 
-internal enum class WorldKind(val serverMode: Int, val worldMode: String) {
-    Wander(1, "wander"),
-    Story(2, "story"),
-    Acting(3, "acting"),
+internal enum class WorldKind(val serverMode: Int, val worldMode: String, val model: String) {
+    Wander(1, "wander", "happyoyster-1.5-adventure"),
+    Story(2, "story", "happyoyster-1.0-directing"),
+    Acting(3, "acting", "happyoyster-1.0-acting"),
 }
 
 internal const val MAX_STORY_REFERENCE_IMAGES = 6
@@ -158,14 +158,6 @@ internal data class DemoWorld(
 ) {
     val displayName: String? get() = firstNonEmpty(title, name)
     val isReady: Boolean get() = status.equals("ready", ignoreCase = true)
-    val modeLabel: String get() = when (mode) {
-        "adventure" -> "Wander"
-        "directing" -> "Story"
-        "story" -> "Story"
-        "wander" -> "Wander"
-        "acting" -> "Acting"
-        else -> "Unknown"
-    }
     val imageUrl: String?
         get() = firstNonEmpty(
             coverUrl,

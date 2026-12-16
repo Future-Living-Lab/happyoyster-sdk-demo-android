@@ -19,21 +19,21 @@ import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfigStore
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
-import cn.happyoyster.opensdk.demo.features.travel.isValidAdventureInstruction
+import cn.happyoyster.opensdk.demo.config.isApiHost
+import cn.happyoyster.opensdk.demo.config.isGatewayUrl
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayClient
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import cn.happyoyster.opensdk.demo.gateway.DemoTravel
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.ScriptListPayload
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
+import cn.happyoyster.opensdk.demo.gateway.TempApiKey
 import cn.happyoyster.opensdk.demo.gateway.TravelArtifacts
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import cn.happyoyster.opensdk.demo.gateway.toWorldKindOrNull
 import cn.happyoyster.opensdk.demo.gateway.withFirstFrame
 import cn.happyoyster.opensdk.demo.sdk.DemoSdkSession
 import cn.happyoyster.opensdk.demo.sdk.isTravelBusyError
-import cn.happyoyster.opensdk.demo.ui.isApiHost
-import cn.happyoyster.opensdk.demo.ui.isHttpUrl
 import cn.happyoyster.opensdk.demo.ui.sdkDemoMessage
 import cn.happyoyster.opensdk.demo.ui.replaceWorld
 import cn.happyoyster.opensdk.demo.ui.withSdkDemoLanguage
@@ -67,6 +67,7 @@ internal class SdkDemoAppState(
     private val sdkSession: DemoSdkSession,
     private val worldQuery: () -> DemoListQuery,
     private val historyQuery: () -> DemoListQuery,
+    private val showCreatedMode: (WorldKind) -> Unit,
 ) {
     var config by mutableStateOf(store.load())
         private set
@@ -74,7 +75,7 @@ internal class SdkDemoAppState(
         private set
     var error by mutableStateOf<SdkDemoError?>(null)
         private set
-    val screenError get() = visibleDemoError(error, selectedTab.takeIf { activeTravel == null }, listErrors)
+    val screenError get() = visibleDemoError(error, selectedTab.takeIf { activeTravel == null }, tabErrors)
 
     var worlds by mutableStateOf<List<DemoWorld>>(emptyList())
         private set
@@ -144,7 +145,11 @@ internal class SdkDemoAppState(
             .getOrDefault(emptyList())
     }
 
-    private var startingTravel = false
+    var pendingAction by mutableStateOf<PendingWorldAction?>(null)
+        private set
+    var applyingConfiguration by mutableStateOf(false)
+        private set
+    val canChangeWorld get() = pendingAction == null && !creatingWorld && !applyingConfiguration && activeTravel == null
     private var awaitingFailureDetail = false
     private val worldBuildJobs = mutableMapOf<String, Job>()
     private val retainedCreatedWorldIds = mutableSetOf<String>()
@@ -154,7 +159,7 @@ internal class SdkDemoAppState(
     private var travelPager: DemoListPager<DemoTravel>? = null
     private var worldListJob: Job? = null
     private var travelListJob: Job? = null
-    private val listErrors = mutableStateMapOf<DemoTab, SdkDemoError>()
+    private val tabErrors = mutableStateMapOf<DemoTab, SdkDemoError>()
     private val loadingWorldDetailIds = mutableSetOf<String>()
     private var coverRequestedWorldIds by mutableStateOf<Set<String>>(emptySet())
     private var artifactRequestedTravelIds by mutableStateOf<Set<String>>(emptySet())
@@ -174,11 +179,12 @@ internal class SdkDemoAppState(
                 .also { cachedLocalizedContext = language to it }
         }
 
+    private var temporaryKey: TempApiKey? = null
     private var cachedGatewayClient: DemoGatewayClient? = null
     private val gatewayClient: DemoGatewayClient?
         get() {
-            val url = config.gatewayBaseUrl.takeIf { it.isHttpUrl() } ?: return null
-            return cachedGatewayClient ?: DemoGatewayClient(url, adventureModel = config.adventureModel)
+            if (!config.configured) return null
+            return cachedGatewayClient ?: DemoGatewayClient(config.gatewayBaseUrl)
                 .also { cachedGatewayClient = it }
         }
 
@@ -217,11 +223,11 @@ internal class SdkDemoAppState(
         }
     }
 
-    private fun initializeSdkForWorld(world: DemoWorld, model: String) {
+    private fun initializeSdkForWorld(world: DemoWorld, model: String, token: String) {
         val label = "HappyOyster.initialize"
         SdkDemoLog.add(SdkDemoLogKind.SDK_CALL, label, "mode=${world.mode}, model=$model")
         awaitingFailureDetail = false
-        sdkSession.initialize(config.sdkApiHost, model, config.token)
+        sdkSession.initialize(config.sdkApiHost, model, token)
         // Re-initialization replaces the SDK runtime and clears its listeners.
         sdkListenerRegistered = false
         sdkSession.addListener(listener)
@@ -237,77 +243,51 @@ internal class SdkDemoAppState(
         sdkListenerRegistered = false
     }
 
-    fun updateSdkToken() {
-        if (!sdkListenerRegistered) return
-        sdkSession.updateToken(config.token)
-    }
-
-    fun selectAdventureModel(model: String) {
-        if (model == config.adventureModel || activeTravel != null) return
-        if (creatingWorld || startingTravel) {
-            toast(R.string.adventure_model_busy)
-            return
-        }
-        persist(config.copy(adventureModel = model))
-        resetGatewayState()
+    fun applyEndpointConfiguration(gatewayBaseUrl: String, sdkApiHost: String) {
+        if (!canChangeWorld || !gatewayBaseUrl.isGatewayUrl() || !sdkApiHost.isApiHost()) return
+        val url = gatewayBaseUrl.trim().trimEnd('/')
+        val host = sdkApiHost.trim()
+        applyingConfiguration = true
+        tabErrors.remove(DemoTab.Profile)
         error = null
-    }
-
-    fun applyEndpointConfiguration(
-        gatewayBaseUrl: String,
-        sdkApiHost: String,
-    ) {
-        val nextGatewayBaseUrl = gatewayBaseUrl.trim()
-        val nextSdkApiHost = sdkApiHost.trim()
-        val environmentChanged = nextGatewayBaseUrl != config.gatewayBaseUrl ||
-            nextSdkApiHost != config.sdkApiHost
-        persist(
-            config.copy(
-                gatewayBaseUrl = nextGatewayBaseUrl,
-                sdkApiHost = nextSdkApiHost,
-                token = if (environmentChanged) "" else config.token,
-                tokenExpiresAtSec = if (environmentChanged) 0L else config.tokenExpiresAtSec,
-            ),
-        )
-        if (environmentChanged || !config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
-            resetGatewayState()
-        }
-        if (!config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
-            error = null
-            return
-        }
-        error = null
-        val epoch = gatewayEpoch
         scope.launch {
-            runCatching { refreshTokenNow() }
-                .rethrowCancellation()
-                .onSuccess { toast(R.string.config_applied_success) }
-                .onFailure { cause ->
-                    if (gatewayEpoch != epoch) return@onFailure
-                    error = SdkDemoError.Action(
-                        actionResId = R.string.apply_configuration,
-                        detail = localizedContext.getString(R.string.gateway_connection_failed),
-                    )
-                    SdkDemoLog.add(
-                        SdkDemoLogKind.ERROR,
-                        localizedContext.getString(R.string.apply_configuration),
-                        cause.sdkDemoLogString(),
-                    )
-                }
+            try {
+                val candidate = DemoGatewayClient(url)
+                val key = requestToken(candidate)
+                val changed = url != config.gatewayBaseUrl || host != config.sdkApiHost
+                if (changed) resetGatewayState()
+                cachedGatewayClient = candidate
+                temporaryKey = key
+                persist(config.copy(gatewayBaseUrl = url, sdkApiHost = host))
+                toast(R.string.config_applied_success)
+                if (changed) selectTab(selectedTab)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (cause: Exception) {
+                tabErrors[DemoTab.Profile] = SdkDemoError.Action(
+                    actionResId = R.string.apply_configuration,
+                    detail = localizedContext.getString(R.string.gateway_connection_failed),
+                )
+                SdkDemoLog.add(
+                    SdkDemoLogKind.ERROR,
+                    localizedContext.getString(R.string.apply_configuration),
+                    cause.sdkDemoLogString(),
+                )
+            } finally {
+                applyingConfiguration = false
+            }
         }
     }
 
-    // Adventure versions use isolated World and Travel namespaces, even on the same host.
     private fun resetGatewayState() {
         gatewayEpoch += 1
-        cachedGatewayClient = null
         worldListJob?.cancel()
         travelListJob?.cancel()
         worldPager = null
         travelPager = null
         listedWorldIds = null
         travelCache = DemoTravelListCache()
-        listErrors.clear()
+        tabErrors.clear()
         worldPageStatus = DemoPageStatus.Complete
         travelPageStatus = DemoPageStatus.Complete
         loadingWorldDetailIds.clear()
@@ -331,11 +311,9 @@ internal class SdkDemoAppState(
     }
 
     fun selectTab(tab: DemoTab) {
+        if (tab != selectedTab) error = null
         selectedTab = tab
-        if (!config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
-            error = null
-            return
-        }
+        if (!config.configured) return
         if (tab == DemoTab.Play) refreshWorlds()
         if (tab == DemoTab.History) refreshTravels()
     }
@@ -359,7 +337,7 @@ internal class SdkDemoAppState(
         worldPager = DemoListPager(query, DemoWorld::encryptedWorldId, DemoWorld::mode, DemoWorld::createdAt,
             initialWindowSize = windowSize,
             fetch = { mode, page, size -> requireGatewayClient().listWorlds(mode, page, size) })
-        listErrors.remove(DemoTab.Play)
+        tabErrors.remove(DemoTab.Play)
         if (viewingTab(DemoTab.Play)) error = null
         coverRequestedWorldIds = emptySet()
         refreshingWorlds = !preserveWindow
@@ -372,7 +350,7 @@ internal class SdkDemoAppState(
 
     private fun loadWorldPage(showResultToast: Boolean = false) {
         val pager = worldPager ?: return
-        val previousError = listErrors[DemoTab.Play]
+        val previousError = tabErrors[DemoTab.Play]
         worldPageStatus = DemoPageStatus.Loading
         worldListJob = scope.launch {
             SdkDemoLog.gatewayCall(
@@ -383,7 +361,7 @@ internal class SdkDemoAppState(
                     if (worldPager !== pager) return@onSuccess
                     val listed = page.items.mapTo(mutableSetOf()) { it.encryptedWorldId } - deletedWorldIds
                     listedWorldIds = listed
-                    if (listErrors[DemoTab.Play] === previousError) listErrors.remove(DemoTab.Play)
+                    if (tabErrors[DemoTab.Play] === previousError) tabErrors.remove(DemoTab.Play)
                     worlds = mergeWorldListSnapshot(
                         worlds, page.items, retainedCreatedWorldIds, deletedWorldIds,
                         complete = !page.hasMore, selectedMode = pager.query.filter.kind,
@@ -486,7 +464,7 @@ internal class SdkDemoAppState(
             time = { it.createdAt ?: it.endedAt },
             fetch = { mode, page, size -> requireGatewayClient().listTravels(mode, page, size) })
         if (clearError) {
-            listErrors.remove(DemoTab.History)
+            tabErrors.remove(DemoTab.History)
             if (viewingTab(DemoTab.History)) error = null
             artifactPendingTravelIds = emptySet()
             artifactFailedTravelIds = emptySet()
@@ -502,7 +480,7 @@ internal class SdkDemoAppState(
 
     private fun loadTravelPage(showResultToast: Boolean = false) {
         val pager = travelPager ?: return
-        val previousError = listErrors[DemoTab.History]
+        val previousError = tabErrors[DemoTab.History]
         travelPageStatus = DemoPageStatus.Loading
         travelListJob = scope.launch {
             SdkDemoLog.gatewayCall(
@@ -511,7 +489,7 @@ internal class SdkDemoAppState(
             ) { pager.loadNext() }
                 .onSuccess { page ->
                     if (travelPager !== pager) return@onSuccess
-                    if (listErrors[DemoTab.History] === previousError) listErrors.remove(DemoTab.History)
+                    if (tabErrors[DemoTab.History] === previousError) tabErrors.remove(DemoTab.History)
                     travelCache.remember(page, pager.query)
                     travels = page.items
                     if (refreshingTravels) artifactRefreshKey += 1
@@ -627,7 +605,8 @@ internal class SdkDemoAppState(
     }
 
     fun createWorld() {
-        if (creatingWorld) return
+        if (!canChangeWorld || !config.configured) return
+        tabErrors.remove(DemoTab.Create)
         creatingWorld = true
         val epoch = gatewayEpoch
         val form = createForm
@@ -666,10 +645,10 @@ internal class SdkDemoAppState(
                         retainedCreatedWorldIds += created.encryptedWorldId
                         worlds = worlds.replaceWorld(created)
                         trackWorldBuild(created)
-                        selectedTab = DemoTab.Play
-                        refreshWorlds()
+                        showCreatedMode(form.worldKind)
+                        selectTab(DemoTab.Play)
                     }
-                }.onFailure { if (gatewayEpoch == epoch) report(R.string.action_create_world, it) }
+                }.onFailure { if (gatewayEpoch == epoch) report(R.string.action_create_world, it, DemoTab.Create) }
             } finally {
                 creatingWorld = false
             }
@@ -684,7 +663,7 @@ internal class SdkDemoAppState(
     fun updateScript() {
         val travel = activeTravel ?: return
         val draft = updateScriptDraft
-        if (updatingScript) return
+        if (!travelTransition.canUpdateScript(travelStatus, endingTravel, updatingScript)) return
         updatingScript = true
         scope.launch {
             error = null
@@ -707,10 +686,23 @@ internal class SdkDemoAppState(
         }
     }
 
-    fun deleteWorld(world: DemoWorld) {
+    private fun runWorldAction(action: PendingWorldAction, block: suspend (Long) -> Unit) {
+        if (!canChangeWorld || action.worldId in deletedWorldIds) return
+        pendingAction = action
+        tabErrors.remove(DemoTab.Play)
+        error = null
         val epoch = gatewayEpoch
         scope.launch {
-            error = null
+            try {
+                block(epoch)
+            } finally {
+                pendingAction = null
+            }
+        }
+    }
+
+    fun deleteWorld(world: DemoWorld) {
+        runWorldAction(PendingWorldAction.Delete(world.encryptedWorldId)) { epoch ->
             SdkDemoLog.gatewayCall(
                 label = "POST /server-api/worlds/delete",
                 render = { "deleted" },
@@ -729,69 +721,61 @@ internal class SdkDemoAppState(
                     val filter = worldQuery().filter.kind
                     if (filter == null || filter == world.mode.toWorldKindOrNull()) refreshWorlds(preserveWindow = true)
                 }
-                .onFailure { if (gatewayEpoch == epoch) report(R.string.action_delete_world, it) }
+                .onFailure { if (gatewayEpoch == epoch) report(R.string.action_delete_world, it, DemoTab.Play) }
         }
     }
 
     fun startTravel(world: DemoWorld, maxExperienceTimeSec: Int?) {
-        if (startingTravel || activeTravel != null) return
-        val epoch = gatewayEpoch
-        startingTravel = true
-        scope.launch {
-            error = null
-            try {
-                runCatching {
-                    val model = requireNotNull(config.modelForMode(world.mode)) {
-                        "Unsupported world mode or missing model: ${world.mode}"
-                    }
-                    if (world.mode.toWorldKindOrNull() == WorldKind.Wander && model != world.model) {
-                        throw DemoGatewayException("Adventure route changed", errorCode = "MODEL_ROUTE_MISMATCH")
-                    }
-                    if (!hasFreshToken()) {
-                        refreshTokenNow()
-                    }
+        runWorldAction(PendingWorldAction.Enter(world.encryptedWorldId)) { epoch ->
+            runCatching {
+                val mode = requireNotNull(world.mode.toWorldKindOrNull()) {
+                    "Unsupported world mode: ${world.mode}"
+                }
+                val model = mode.model
+                if (mode == WorldKind.Wander && model != world.model) {
+                    throw DemoGatewayException("Adventure route changed", errorCode = "MODEL_ROUTE_MISMATCH")
+                }
+                val key = temporaryKey?.takeIf { it.isFresh() } ?: requestToken(requireGatewayClient())
+                ensureGatewayEpoch(epoch)
+                temporaryKey = key
+                initializeSdkForWorld(world, model, key.token)
+                val credential = SdkDemoLog.gatewayCall(
+                    label = "POST /server-api/travel-credential",
+                    render = { "world=${it.encryptedWorldId}, expiresIn=${it.expiresIn}" },
+                ) {
+                    requireGatewayClient().getTravelCredential(world.encryptedWorldId, mode)
+                }.getOrThrow()
+                ensureGatewayEpoch(epoch)
+                val started = SdkDemoLog.sdkCall(
+                    label = "HappyOyster.startTravel(ticket, maxExperienceTimeSec=$maxExperienceTimeSec)",
+                    render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, maxExperienceTimeSec=${it.maxExperienceTimeSec}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
+                ) { sdkSession.startTravel(credential.ticket, maxExperienceTimeSec) }.getOrThrow()
+                try {
                     ensureGatewayEpoch(epoch)
-                    initializeSdkForWorld(world, model)
-                    val credential = SdkDemoLog.gatewayCall(
-                        label = "POST /server-api/travel-credential",
-                        render = { "world=${it.encryptedWorldId}, expiresIn=${it.expiresIn}" },
-                    ) {
-                        val mode = requireNotNull(world.mode.toWorldKindOrNull()) {
-                            "Unsupported world mode: ${world.mode}"
-                        }
-                        requireGatewayClient().getTravelCredential(world.encryptedWorldId, mode)
-                    }.getOrThrow()
-                    ensureGatewayEpoch(epoch)
-                    val started = SdkDemoLog.sdkCall(
-                        label = "HappyOyster.startTravel(ticket, maxExperienceTimeSec=$maxExperienceTimeSec)",
-                        render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, maxExperienceTimeSec=${it.maxExperienceTimeSec}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
-                    ) { sdkSession.startTravel(credential.ticket, maxExperienceTimeSec) }.getOrThrow()
-                    try {
-                        ensureGatewayEpoch(epoch)
-                        val worldWithCover = world.withFirstFrame(started.firstFrame)
-                        worlds = worlds.replaceWorld(worldWithCover)
-                        ActiveTravel(
-                            world = worldWithCover,
-                            data = started,
-                            videoView = sdkSession.attachVideo(),
-                        )
-                    } catch (postStartError: Throwable) {
-                        SdkDemoLog.sdkCall(
-                            label = "HappyOyster.endTravel() (rollback)",
-                            render = { "status=${it.status.rawValue}" },
-                        ) { sdkSession.endTravel() }
-                        throw postStartError
+                    if (!started.matchesMode(mode)) {
+                        throw DemoGatewayException("Unexpected session model or mode", errorCode = "MODEL_ROUTE_MISMATCH")
                     }
-                }.rethrowCancellation().onSuccess {
-                    activeTravel = it
-                    instructText = if (it.data.mode == ModeValue.Adventure) "" else localizedContext.getString(R.string.story_instruct_example)
-                    travelStatus = TravelStatusValue.Init
-                    travelTransition = travelTransition.clear()
-                    endingTravel = false
-                }.onFailure { if (gatewayEpoch == epoch) reportStartTravelFailure(it) }
-            } finally {
-                startingTravel = false
-            }
+                    val worldWithCover = world.withFirstFrame(started.firstFrame)
+                    worlds = worlds.replaceWorld(worldWithCover)
+                    ActiveTravel(
+                        world = worldWithCover,
+                        data = started,
+                        videoView = sdkSession.attachVideo(),
+                    )
+                } catch (postStartError: Throwable) {
+                    SdkDemoLog.sdkCall(
+                        label = "HappyOyster.endTravel() (rollback)",
+                        render = { "status=${it.status.rawValue}" },
+                    ) { sdkSession.endTravel() }
+                    throw postStartError
+                }
+            }.rethrowCancellation().onSuccess {
+                activeTravel = it
+                instructText = if (it.data.mode == ModeValue.Adventure) "" else localizedContext.getString(R.string.story_instruct_example)
+                travelStatus = TravelStatusValue.Init
+                travelTransition = travelTransition.clear()
+                endingTravel = false
+            }.onFailure { if (gatewayEpoch == epoch) reportStartTravelFailure(it) }
         }
     }
 
@@ -816,6 +800,7 @@ internal class SdkDemoAppState(
     }
 
     fun sendCommand(command: AdventureCommand, logSuccess: Boolean): Boolean {
+        if (activeTravel == null || travelStatus != TravelStatusValue.Running || endingTravel) return false
         if (logSuccess) {
             error = null
         }
@@ -924,17 +909,15 @@ internal class SdkDemoAppState(
         updateScriptDraft = ""
     }
 
-    private suspend fun refreshTokenNow() {
-        val epoch = gatewayEpoch
-        val token = SdkDemoLog.gatewayCall(
+    private suspend fun requestToken(client: DemoGatewayClient) =
+        SdkDemoLog.gatewayCall(
             label = "POST /server-api/temp-api-key",
             render = { "expiresAt=${it.expiresAtSec}" },
-        ) { requireGatewayClient().mintTempApiKey() }.getOrThrow()
-        ensureGatewayEpoch(epoch)
-        val next = config.copy(token = token.token, tokenExpiresAtSec = token.expiresAtSec)
-        persist(next)
-        if (sdkListenerRegistered) sdkSession.updateToken(next.token)
-    }
+        ) { client.mintTempApiKey() }.getOrThrow().also {
+            require(it.isFresh()) {
+                "Gateway returned an empty or expiring temporary key"
+            }
+        }
 
     fun loadHistoryWorldDetail(travel: DemoTravel) {
         val worldId = travel.encryptedWorldId ?: return
@@ -970,9 +953,6 @@ internal class SdkDemoAppState(
         if (gatewayEpoch != epoch) throw CancellationException("Gateway configuration changed")
     }
 
-    private fun hasFreshToken(): Boolean =
-        config.token.isNotBlank() && config.tokenExpiresAtSec > (System.currentTimeMillis() / 1000L) + 30L
-
     private fun requireGatewayClient(): DemoGatewayClient =
         gatewayClient ?: throw IllegalArgumentException(localizedContext.getString(R.string.missing_gateway_base_url))
 
@@ -983,11 +963,11 @@ internal class SdkDemoAppState(
             else -> localizedContext.getString(R.string.gateway_error_generic)
         }
         val failure = SdkDemoError.Action(actionResId, detail)
-        if (tab == null) error = failure else listErrors[tab] = failure
+        if (tab == null) error = failure else tabErrors[tab] = failure
     }
 
     fun dismissError() {
-        if (error != null) error = null else listErrors.remove(selectedTab)
+        if (error != null) error = null else tabErrors.remove(selectedTab)
     }
 
     private fun viewingTab(tab: DemoTab) = activeTravel == null && selectedTab == tab
@@ -1003,13 +983,13 @@ internal class SdkDemoAppState(
 
     private fun reportStartTravelFailure(cause: Throwable) {
         if (cause.isTravelBusyError()) {
-            error = SdkDemoError.Action(
+            tabErrors[DemoTab.Play] = SdkDemoError.Action(
                 actionResId = R.string.action_start_travel,
                 detail = localizedContext.getString(R.string.travel_already_active),
             )
             return
         }
-        report(R.string.action_start_travel, cause)
+        report(R.string.action_start_travel, cause, DemoTab.Play)
     }
 
     private fun toast(@StringRes resId: Int, long: Boolean = false) {
@@ -1028,8 +1008,8 @@ internal class SdkDemoAppState(
 internal fun visibleDemoError(
     global: SdkDemoError?,
     tab: DemoTab?,
-    listErrors: Map<DemoTab, SdkDemoError>,
-): SdkDemoError? = global ?: tab?.let(listErrors::get)
+    tabErrors: Map<DemoTab, SdkDemoError>,
+): SdkDemoError? = global ?: tab?.let(tabErrors::get)
 
 internal fun visibleWorldRows(
     cached: List<DemoWorld>,

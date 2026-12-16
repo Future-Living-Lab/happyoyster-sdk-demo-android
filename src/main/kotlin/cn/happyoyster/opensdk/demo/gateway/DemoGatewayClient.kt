@@ -1,7 +1,5 @@
 package cn.happyoyster.opensdk.demo.gateway
 
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -23,12 +21,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 internal class DemoGatewayClient(
     baseUrl: String,
     private val client: OkHttpClient = DEFAULT_CLIENT,
-    private val adventureModel: String = ADVENTURE_MODEL,
 ) {
-    init {
-        require(adventureModel == ADVENTURE_MODEL || adventureModel == ADVENTURE_15_MODEL)
-    }
-
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -67,7 +60,7 @@ internal class DemoGatewayClient(
     ): DemoWorld {
         val body = buildCreateWorldRequest(
             kind, prompt, firstFrameImageUrl, cameraView, resolution,
-            actingAspectRatio, creationModel, scriptList, inputImages, adventureModel,
+            actingAspectRatio, creationModel, scriptList, inputImages,
         )
         return postData("worlds", body, kind) { data, route ->
             json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(kind, route)
@@ -125,9 +118,8 @@ internal class DemoGatewayClient(
 
     private fun routedModel(kind: WorldKind, reported: String?, route: String?): String? {
         if (kind != WorldKind.Wander) return reported
-        // Legacy gateways ignore the model header. Never promote an unidentified 1.0 row to 1.5.
-        val model = reported?.takeIf(String::isNotBlank) ?: route ?: ADVENTURE_MODEL
-        if (model != adventureModel || (route != null && route != adventureModel)) {
+        val model = reported?.takeIf(String::isNotBlank) ?: route
+        if (model != kind.model) {
             throw fail("Unconfirmed Adventure route", errorCode = "MODEL_ROUTE_MISMATCH")
         }
         return model
@@ -175,17 +167,15 @@ internal class DemoGatewayClient(
     ): R = withContext(Dispatchers.IO) {
         val url = baseHttpUrl.newBuilder().addPathSegments(pathSegments)
         query.forEach { (name, value) -> url.addQueryParameter(name, value) }
-        if (mode == WorldKind.Wander && adventureModel == ADVENTURE_15_MODEL &&
-            (pathSegments == "worlds" || pathSegments == "travels")
-        ) {
-            url.addQueryParameter("model", adventureModel)
+        if (mode == WorldKind.Wander && (pathSegments == "worlds" || pathSegments == "travels")) {
+            url.addQueryParameter("model", mode.model)
         }
         val request = Request.Builder()
             .url(url.build())
             .get()
             .gatewayHeaders(mode)
             .build()
-        executeData(request, decode)
+        executeData(request, mode, decode)
     }
 
     private suspend inline fun <reified T : Any, R> postData(
@@ -199,7 +189,7 @@ internal class DemoGatewayClient(
             .post(json.encodeToString(body).toRequestBody(JSON_MEDIA_TYPE))
             .gatewayHeaders(mode)
             .build()
-        executeData(request, decode)
+        executeData(request, mode, decode)
     }
 
     private fun Request.Builder.gatewayHeaders(mode: WorldKind? = null): Request.Builder {
@@ -207,7 +197,6 @@ internal class DemoGatewayClient(
         header("Content-Type", "application/json")
         header("User-Agent", USER_AGENT)
         if (mode != null) header("X-Happy-Oyster-Mode", mode.serverMode.toString())
-        if (mode == WorldKind.Wander) header(MODEL_HEADER, adventureModel)
         return this
     }
 
@@ -221,7 +210,7 @@ internal class DemoGatewayClient(
         }
     }
 
-    private fun <T> executeData(request: Request, decode: (JsonElement, String?) -> T): T {
+    private fun <T> executeData(request: Request, mode: WorldKind, decode: (JsonElement, String?) -> T): T {
         val (root, route) = readJson(request)
         failIfLocalError(root)
         val envelopeRoot = (root as? JsonObject)?.get("output") ?: root
@@ -242,6 +231,9 @@ internal class DemoGatewayClient(
                 rawMessage = "Gateway business error $code: ${envelope.message.orEmpty()}",
                 code = code,
             )
+        }
+        if (route != null && route != mode.model) {
+            throw fail("Unexpected gateway route", errorCode = "MODEL_ROUTE_MISMATCH")
         }
         val data = envelope.data ?: JsonObject(emptyMap())
         return try {
@@ -337,7 +329,6 @@ internal fun buildCreateWorldRequest(
     creationModel: StoryCreationModel = StoryCreationModel.Simple,
     scriptList: ScriptListPayload? = null,
     inputImages: List<String> = emptyList(),
-    adventureModel: String = ADVENTURE_MODEL,
 ): CreateWorldRequest {
     val isScriptList = kind == WorldKind.Story && creationModel == StoryCreationModel.ScriptList
     val trimmedPrompt = prompt.trim()
@@ -382,10 +373,10 @@ internal fun buildCreateWorldRequest(
             )
         }
         else -> CreateWorldRequest(
-            mode = kind.serverMode, model = adventureModel.takeIf { it == ADVENTURE_15_MODEL },
+            mode = kind.serverMode, model = kind.model,
             creationModel = StoryCreationModel.Simple.wireValue,
             prompt = trimmedPrompt, perspective = cameraView.wireValue, uploadMode = "first_frame",
-            firstFrameImage = imageRef, resolution = resolution.wireValue.takeIf { adventureModel == ADVENTURE_15_MODEL },
+            firstFrameImage = imageRef, resolution = resolution.wireValue,
         )
     }
 }

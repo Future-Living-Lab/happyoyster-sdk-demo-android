@@ -53,14 +53,14 @@ import cn.happyoyster.opensdk.demo.ui.OpenApiFailureKind
 import cn.happyoyster.opensdk.demo.ui.OpenApiFailureReason
 import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
-import cn.happyoyster.opensdk.demo.ui.SdkDemoSuccessColor
 import cn.happyoyster.opensdk.demo.ui.DemoListControls
 import cn.happyoyster.opensdk.demo.ui.DemoListFooter
 import cn.happyoyster.opensdk.demo.ui.DemoModeFilter
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
 import cn.happyoyster.opensdk.demo.ui.DemoPageHeader
 import cn.happyoyster.opensdk.demo.ui.DemoTimeOrder
-import cn.happyoyster.opensdk.demo.ui.StatusBadge
+import cn.happyoyster.opensdk.demo.ui.RecordStatusBadge
+import cn.happyoyster.opensdk.demo.ui.recordModeTitle
 import cn.happyoyster.opensdk.demo.ui.readableSdkDemoDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,12 +169,10 @@ internal fun HistoryTab(
                                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
-                                TravelStatusBadge(travel.status.orEmpty())
-                            }
-                            travel.model?.let {
-                                Text(stringResource(R.string.travel_session_model, it), style = MaterialTheme.typography.bodySmall)
+                                RecordStatusBadge(travel.status)
                             }
                             TravelMetaLine(
+                                mode = travel.mode,
                                 durationSec = travel.durationSec,
                                 timeText = (travel.createdAt ?: travel.endedAt).readableSdkDemoDateTime(language),
                             )
@@ -217,11 +215,12 @@ private val RefreshIndicatorOffset = 104.dp
 
 @Composable
 private fun TravelMetaLine(
+    mode: String?,
     durationSec: Int?,
     timeText: String,
 ) {
     val durationText = durationSec?.let { stringResource(R.string.travel_duration_short, it) }
-    val text = listOfNotNull(durationText, timeText.takeIf { it.isNotBlank() }).joinToString(" · ")
+    val text = listOfNotNull(recordModeTitle(mode), durationText, timeText.takeIf { it.isNotBlank() }).joinToString(" · ")
     if (text.isNotBlank()) {
         Text(
             text = text,
@@ -229,18 +228,6 @@ private fun TravelMetaLine(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-}
-
-@Composable
-private fun TravelStatusBadge(label: String) {
-    val normalized = label.ifBlank { stringResource(R.string.status_unknown) }
-    val color = when {
-        normalized.equals("completed", ignoreCase = true) -> SdkDemoSuccessColor
-        normalized.equals("failed", ignoreCase = true) -> MaterialTheme.colorScheme.error
-        normalized.equals("running", ignoreCase = true) -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    StatusBadge(label = normalized, color = color)
 }
 
 @Composable

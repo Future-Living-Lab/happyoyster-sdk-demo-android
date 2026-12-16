@@ -29,8 +29,6 @@ import cn.happyoyster.opensdk.demo.app.ReferenceImageInput
 import cn.happyoyster.opensdk.demo.app.ScriptListDrafts
 import cn.happyoyster.opensdk.demo.app.ScriptListPreset
 import cn.happyoyster.opensdk.demo.gateway.CameraView
-import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
-import cn.happyoyster.opensdk.demo.ui.AdventureModelPicker
 import cn.happyoyster.opensdk.demo.gateway.MAX_STORY_REFERENCE_IMAGES
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
 import cn.happyoyster.opensdk.demo.gateway.StoryResolution
@@ -49,10 +47,9 @@ private const val MAX_PROMPT_LENGTH = 2000
 @Composable
 internal fun CreateTab(
     form: CreateWorldForm,
-    adventureModel: String,
-    onAdventureModelChange: (String) -> Unit,
     scriptListPresets: List<ScriptListPreset>,
     creating: Boolean,
+    canCreateWorld: Boolean,
     onFormChange: (CreateWorldForm) -> Unit,
     onCreate: () -> Unit,
 ) {
@@ -92,7 +89,7 @@ internal fun CreateTab(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OptionRow(stringResource(R.string.mode_label)) {
+                OptionRow(stringResource(if (form.worldKind == WorldKind.Wander) R.string.adventure_mode_label else R.string.mode_label)) {
                     SelectButton(stringResource(R.string.mode_wander), form.worldKind == WorldKind.Wander) {
                         if (form.worldKind != WorldKind.Wander) {
                             onFormChange(form.switchWorldKind(WorldKind.Wander))
@@ -110,7 +107,6 @@ internal fun CreateTab(
                     }
                 }
                 if (form.worldKind == WorldKind.Wander) {
-                    AdventureModelPicker(adventureModel, onAdventureModelChange)
                     OptionRow(stringResource(R.string.camera_label)) {
                         CameraView.entries.forEach { item ->
                             SelectButton(item.labelResource(), form.cameraView == item) {
@@ -119,12 +115,10 @@ internal fun CreateTab(
                         }
                     }
                 }
-                if (form.worldKind != WorldKind.Wander || adventureModel == ADVENTURE_15_MODEL) {
-                    OptionRow(stringResource(R.string.resolution_label)) {
-                        StoryResolution.entries.forEach { item ->
-                            SelectButton(item.label, form.resolution == item) {
-                                onFormChange(form.copy(resolution = item))
-                            }
+                OptionRow(stringResource(R.string.resolution_label)) {
+                    StoryResolution.entries.forEach { item ->
+                        SelectButton(item.label, form.resolution == item) {
+                            onFormChange(form.copy(resolution = item))
                         }
                     }
                 }
@@ -278,7 +272,7 @@ internal fun CreateTab(
         }
         DemoButton(
             onClick = onCreate,
-            enabled = canCreate && !creating,
+            enabled = canCreate && canCreateWorld,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(if (creating) R.string.create_world_in_progress else R.string.create_world_button))

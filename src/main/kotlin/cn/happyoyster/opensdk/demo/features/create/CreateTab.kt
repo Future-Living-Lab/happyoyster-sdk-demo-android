@@ -29,6 +29,8 @@ import cn.happyoyster.opensdk.demo.app.ReferenceImageInput
 import cn.happyoyster.opensdk.demo.app.ScriptListDrafts
 import cn.happyoyster.opensdk.demo.app.ScriptListPreset
 import cn.happyoyster.opensdk.demo.gateway.CameraView
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.ui.AdventureModelPicker
 import cn.happyoyster.opensdk.demo.gateway.MAX_STORY_REFERENCE_IMAGES
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
 import cn.happyoyster.opensdk.demo.gateway.StoryResolution
@@ -47,6 +49,8 @@ private const val MAX_PROMPT_LENGTH = 2000
 @Composable
 internal fun CreateTab(
     form: CreateWorldForm,
+    adventureModel: String,
+    onAdventureModelChange: (String) -> Unit,
     scriptListPresets: List<ScriptListPreset>,
     creating: Boolean,
     onFormChange: (CreateWorldForm) -> Unit,
@@ -106,14 +110,7 @@ internal fun CreateTab(
                     }
                 }
                 if (form.worldKind == WorldKind.Wander) {
-                    OutlinedTextField(
-                        value = form.worldModel,
-                        onValueChange = { onFormChange(form.copy(worldModel = it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.world_model_input)) },
-                        supportingText = { Text(stringResource(R.string.world_model_default_hint)) },
-                    )
+                    AdventureModelPicker(adventureModel, onAdventureModelChange)
                     OptionRow(stringResource(R.string.camera_label)) {
                         CameraView.entries.forEach { item ->
                             SelectButton(item.labelResource(), form.cameraView == item) {
@@ -122,10 +119,12 @@ internal fun CreateTab(
                         }
                     }
                 }
-                OptionRow(stringResource(R.string.resolution_label)) {
-                    StoryResolution.entries.forEach { item ->
-                        SelectButton(item.label, form.resolution == item) {
-                            onFormChange(form.copy(resolution = item))
+                if (form.worldKind != WorldKind.Wander || adventureModel == ADVENTURE_15_MODEL) {
+                    OptionRow(stringResource(R.string.resolution_label)) {
+                        StoryResolution.entries.forEach { item ->
+                            SelectButton(item.label, form.resolution == item) {
+                                onFormChange(form.copy(resolution = item))
+                            }
                         }
                     }
                 }

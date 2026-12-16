@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,10 +52,13 @@ import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.TravelStatusValue
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.ActiveTravel
-import cn.happyoyster.opensdk.demo.app.canSendText
 import cn.happyoyster.opensdk.demo.app.DemoTravelTransition
 import cn.happyoyster.opensdk.demo.app.ScriptListDrafts
 import cn.happyoyster.opensdk.demo.app.ScriptListPreset
+import cn.happyoyster.opensdk.demo.app.canSendText
+import cn.happyoyster.opensdk.demo.app.supportsText
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
@@ -130,68 +134,39 @@ private val travelCommandSections = listOf(
     ),
 )
 
-private val legacyInteractionActions = listOf(
-    TravelControlAction(
-        R.string.attack,
-        AdventureCommandDimension.Interaction,
-        "J",
-        R.drawable.ic_wander_attack,
-    ),
-    TravelControlAction(
-        R.string.squat,
-        AdventureCommandDimension.Interaction,
-        "K",
-        R.drawable.ic_wander_crouch,
-    ),
-    TravelControlAction(
-        R.string.jump,
-        AdventureCommandDimension.Interaction,
-        "Space",
-        R.drawable.ic_wander_jump,
-    ),
-    TravelControlAction(
-        R.string.sprint,
-        AdventureCommandDimension.Interaction,
-        "L",
-        R.drawable.ic_wander_sprint,
-    ),
+private fun interaction(labelRes: Int, key: String, iconRes: Int? = null) =
+    TravelControlAction(labelRes, AdventureCommandDimension.Interaction, key, iconRes)
+
+private val adventure10InteractionActions = listOf(
+    interaction(R.string.attack, "J", R.drawable.ic_wander_attack),
+    interaction(R.string.adventure_switch_stance, "K", R.drawable.ic_wander_crouch),
+    interaction(R.string.jump, "SPACE", R.drawable.ic_wander_jump),
+    interaction(R.string.sprint, "L", R.drawable.ic_wander_sprint),
 )
 
-private val boundModelInteractionActions = legacyInteractionActions.map { action ->
-    if (action.value == "K") action.copy(labelRes = R.string.adventure_switch_stance) else action
-}
-
-private fun interaction(labelRes: Int, key: String) =
-    TravelControlAction(labelRes, AdventureCommandDimension.Interaction, key)
-
-private val adventure2InteractionActions = boundModelInteractionActions + listOf(
-    interaction(R.string.adventure_wave, "Wave"),
-    interaction(R.string.adventure_nod, "Nod"),
-    interaction(R.string.adventure_shake_head, "Shake_head"),
-    interaction(R.string.adventure_clap, "Clap"),
-    interaction(R.string.adventure_sit_down, "Sit_down"),
-    interaction(R.string.adventure_stand_up, "Stand_up"),
-    interaction(R.string.adventure_pick_up, "Pick_up"),
-    interaction(R.string.adventure_put_down, "Put_down"),
-    interaction(R.string.adventure_ride_horse, "2horse"),
-    interaction(R.string.adventure_ride_bicycle, "2bike"),
-    interaction(R.string.adventure_ride_motorcycle, "2moto"),
-    interaction(R.string.adventure_enter_exit_car, "2car"),
-    interaction(R.string.adventure_take_cover, "take_shelter"),
-    interaction(R.string.adventure_car_lights, "car_light"),
-    interaction(R.string.adventure_car_horn, "car_horn"),
+private val adventure15InteractionActions = listOf(
+    interaction(R.string.attack, "ATTACK"),
+    interaction(R.string.jump, "JUMP"),
+    interaction(R.string.sprint, "SPRINT"),
+    interaction(R.string.adventure_stand_up, "STAND_UP"),
+    interaction(R.string.adventure_clap, "CLAP"),
+    interaction(R.string.adventure_sit_down, "SIT_DOWN"),
+    interaction(R.string.adventure_pick_up, "PICK_UP"),
+    interaction(R.string.adventure_wave, "WAVE"),
+    interaction(R.string.adventure_thumbs_up, "THUMBS_UP"),
+    interaction(R.string.adventure_car_lights, "LIGHTS_ON"),
+    interaction(R.string.adventure_car_horn, "HONK"),
 )
-
-internal fun String?.isAdventure2Model(): Boolean =
-    this?.removePrefix("pre-") == "happyoyster-2.0-adventure"
 
 internal fun adventureInteractionActions(sessionModel: String?): List<TravelControlAction> =
     when {
-        sessionModel.isNullOrBlank() -> legacyInteractionActions
-        sessionModel.isAdventure2Model() -> adventure2InteractionActions
-        sessionModel.removePrefix("pre-") == "happyoyster-1.0-adventure" -> boundModelInteractionActions
+        sessionModel.isNullOrBlank() || sessionModel == ADVENTURE_MODEL -> adventure10InteractionActions
+        sessionModel == ADVENTURE_15_MODEL -> adventure15InteractionActions
         else -> emptyList()
     }
+
+internal fun String.isValidAdventureInstruction(): Boolean =
+    trim().let { it.codePointCount(0, it.length) in 1..2000 }
 
 @Composable
 internal fun TravelControls(
@@ -364,18 +339,23 @@ internal fun TravelControls(
                         ),
                     )
                 }
-            } else if ((isAdventure || isDirecting || isActing) && travel.data.creationModel != CreationModelValue.ScriptList) {
+            } else if (travel.data.supportsText) {
+                val tooLong = isAdventure && instructText.isNotBlank() && !instructText.isValidAdventureInstruction()
                 OutlinedTextField(
                     value = instructText,
                     onValueChange = onInstructChange,
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
+                    isError = tooLong,
+                    supportingText = if (tooLong) {
+                        { Text(stringResource(R.string.adventure_instruction_too_long)) }
+                    } else null,
                     label = { Text(stringResource(if (isAdventure) R.string.travel_text_instruction else R.string.directing_instruct)) },
                 )
                 DemoButton(
                     onClick = onSendInstruct,
                     enabled = !pausing && !recovering && !ending && !sendingInstruct &&
-                        instructText.isNotBlank() && travel.data.canSendText(status),
+                        instructText.isNotBlank() && !tooLong && travel.data.canSendText(status),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.send_instruct))
@@ -403,15 +383,14 @@ private fun DirectionPad(
         mutableStateOf<Map<AdventureCommandDimension, List<String>>>(emptyMap())
     }
     var activeHolds by remember { mutableStateOf<Set<ActiveAdventureInput>>(emptySet()) }
-    val currentCommand = activeValues.toAdventureCommand()
-    val latestCommand by rememberUpdatedState(currentCommand)
+    val currentCommand by remember { derivedStateOf { activeValues.toAdventureCommand() } }
     val latestOnCommand by rememberUpdatedState(onCommand)
 
-    LaunchedEffect(activeHolds) {
-        if (activeHolds.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(enabled, activeHolds) {
+        if (!enabled || activeHolds.isEmpty()) return@LaunchedEffect
         while (isActive) {
             withFrameNanos { }
-            if (!latestOnCommand(latestCommand, false)) break
+            if (activeHolds.isEmpty() || !latestOnCommand(currentCommand, false)) break
         }
     }
 
@@ -442,7 +421,7 @@ private fun DirectionPad(
                 val currentValues = activeValues[dimension].orEmpty()
                 val nextValues = currentValues.filterNot { it == value } + value
                 activeValues = activeValues + (dimension to nextValues)
-                val succeeded = onCommand(activeValues.toAdventureCommand(), true)
+                val succeeded = onCommand(currentCommand, true)
                 if (!succeeded) releaseValue(dimension, value)
                 succeeded
             }
@@ -453,7 +432,7 @@ private fun DirectionPad(
             HoldPhase.Release -> {
                 activeHolds = activeHolds - input
                 if (!releaseValue(dimension, value)) return true
-                onCommand(activeValues.toAdventureCommand(), true)
+                onCommand(currentCommand, true)
             }
             HoldPhase.Clear -> {
                 activeHolds = activeHolds - input
@@ -580,7 +559,7 @@ private fun List<String>.toRotationCommand(): String {
     }
 }
 
-private fun Map<AdventureCommandDimension, List<String>>.toAdventureCommand(): AdventureCommand =
+internal fun Map<AdventureCommandDimension, List<String>>.toAdventureCommand(): AdventureCommand =
     AdventureCommand(
         translation = this[AdventureCommandDimension.Translation].orEmpty().toTranslationCommand(),
         rotation = this[AdventureCommandDimension.Rotation].orEmpty().toRotationCommand(),
@@ -649,11 +628,12 @@ private fun TapOrHoldButton(
                                     HoldPhase.HoldStart,
                                 )
                             }
-                            val released = tryAwaitRelease()
+                            // A scroll can cancel a held button. Reset it just as on finger-up.
+                            tryAwaitRelease()
                             latestOnCommandUpdate(
                                 action.dimension,
                                 action.value,
-                                if (released && downOk) HoldPhase.Release else HoldPhase.Clear,
+                                if (downOk) HoldPhase.Release else HoldPhase.Clear,
                             )
                         }
                         settled = true

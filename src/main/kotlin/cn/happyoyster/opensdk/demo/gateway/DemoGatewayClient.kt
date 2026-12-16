@@ -1,5 +1,7 @@
 package cn.happyoyster.opensdk.demo.gateway
 
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +23,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 internal class DemoGatewayClient(
     baseUrl: String,
     private val client: OkHttpClient = DEFAULT_CLIENT,
+    private val adventureModel: String = ADVENTURE_MODEL,
 ) {
+    init {
+        require(adventureModel == ADVENTURE_MODEL || adventureModel == ADVENTURE_15_MODEL)
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
@@ -57,15 +64,13 @@ internal class DemoGatewayClient(
         creationModel: StoryCreationModel = StoryCreationModel.Simple,
         scriptList: ScriptListPayload? = null,
         inputImages: List<String> = emptyList(),
-        model: String? = null,
     ): DemoWorld {
         val body = buildCreateWorldRequest(
             kind, prompt, firstFrameImageUrl, cameraView, resolution,
-            actingAspectRatio, creationModel, scriptList, inputImages, USER_AGENT, model,
+            actingAspectRatio, creationModel, scriptList, inputImages, adventureModel,
         )
-        return postData("worlds", body, kind) { data ->
-            json.decodeFromJsonElement(DemoWorld.serializer(), data)
-                .copy(mode = kind.worldMode)
+        return postData("worlds", body, kind) { data, route ->
+            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(kind, route)
         }
     }
 
@@ -82,19 +87,21 @@ internal class DemoGatewayClient(
                 userAgent = USER_AGENT,
             ),
             mode,
-        ) { data ->
+        ) { data, _ ->
             json.decodeFromJsonElement(UpdateScriptResult.serializer(), data)
         }
 
     suspend fun listWorlds(mode: WorldKind, page: Int, pageSize: Int): DemoPage<DemoWorld> {
-        val result = getData(
+        return getData(
             "worlds", mode, "page" to page.toString(), "pageSize" to pageSize.toString(),
-            "userAgent" to USER_AGENT, "mode" to mode.serverMode.toString(),
-        ) { data -> json.decodeFromJsonElement(WorldsPage.serializer(), data) }
-        return DemoPage(
-            result.items.map { if (it.mode.toWorldKindOrNull() == null) it.copy(mode = mode.worldMode) else it },
-            hasNextPage(result.pagination, result.items.size, pageSize),
-        )
+            "mode" to mode.serverMode.toString(),
+        ) { data, route ->
+            val result = json.decodeFromJsonElement(WorldsPage.serializer(), data)
+            DemoPage(
+                result.items.map { it.forRoute(mode, route) },
+                hasNextPage(result.pagination, result.items.size, pageSize),
+            )
+        }
     }
 
     suspend fun getBuildStatus(encryptedWorldId: String, mode: WorldKind): DemoWorld =
@@ -102,30 +109,45 @@ internal class DemoGatewayClient(
             "worlds/build-status",
             mode,
             "encryptedWorldId" to encryptedWorldId,
-            "userAgent" to USER_AGENT,
-        ) { data ->
-            json.decodeFromJsonElement(DemoWorld.serializer(), data).copy(mode = mode.worldMode)
+        ) { data, route ->
+            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route)
         }
 
     suspend fun getWorldDetail(encryptedWorldId: String, mode: WorldKind): DemoWorld =
-        getData("worlds/detail", mode, "encryptedWorldId" to encryptedWorldId) { data ->
-            json.decodeFromJsonElement(DemoWorld.serializer(), data)
+        getData("worlds/detail", mode, "encryptedWorldId" to encryptedWorldId) { data, route ->
+            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route)
         }
 
+    private fun DemoWorld.forRoute(kind: WorldKind, route: String?): DemoWorld = copy(
+        mode = kind.worldMode,
+        model = routedModel(kind, model, route),
+    )
+
+    private fun routedModel(kind: WorldKind, reported: String?, route: String?): String? {
+        if (kind != WorldKind.Wander) return reported
+        // Legacy gateways ignore the model header. Never promote an unidentified 1.0 row to 1.5.
+        val model = reported?.takeIf(String::isNotBlank) ?: route ?: ADVENTURE_MODEL
+        if (model != adventureModel || (route != null && route != adventureModel)) {
+            throw fail("Unconfirmed Adventure route", errorCode = "MODEL_ROUTE_MISMATCH")
+        }
+        return model
+    }
+
     suspend fun getTravelCredential(encryptedWorldId: String, mode: WorldKind): TravelCredential =
-        postData("travel-credential", WorldIdRequest(encryptedWorldId), mode) { data ->
+        postData("travel-credential", WorldIdRequest(encryptedWorldId), mode) { data, _ ->
             json.decodeFromJsonElement(TravelCredential.serializer(), data)
         }
 
     suspend fun listTravels(mode: WorldKind, page: Int, pageSize: Int): DemoPage<DemoTravel> {
-        val result = getData(
+        return getData(
             "travels", mode, "page" to page.toString(), "pageSize" to pageSize.toString(),
-            "userAgent" to USER_AGENT,
-        ) { data -> json.decodeFromJsonElement(TravelsPage.serializer(), data) }
-        return DemoPage(
-            result.items.map { if (it.mode.toWorldKindOrNull() == null) it.copy(mode = mode.worldMode) else it },
-            hasNextPage(result.pagination, result.items.size, pageSize),
-        )
+        ) { data, route ->
+            val result = json.decodeFromJsonElement(TravelsPage.serializer(), data)
+            DemoPage(
+                result.items.map { it.copy(mode = mode.worldMode, model = routedModel(mode, it.model, route)) },
+                hasNextPage(result.pagination, result.items.size, pageSize),
+            )
+        }
     }
 
     private fun hasNextPage(pagination: PageInfo?, count: Int, pageSize: Int): Boolean {
@@ -138,22 +160,26 @@ internal class DemoGatewayClient(
             "travels/artifacts",
             mode,
             "encryptedTravelId" to encryptedTravelId,
-            "userAgent" to USER_AGENT,
-        ) { data ->
+        ) { data, _ ->
             json.decodeFromJsonElement(TravelArtifacts.serializer(), data)
         }
 
     suspend fun deleteWorld(encryptedWorldId: String, mode: WorldKind): Unit =
-        postData("worlds/delete", WorldIdRequest(encryptedWorldId), mode) { }
+        postData("worlds/delete", WorldIdRequest(encryptedWorldId), mode) { _, _ -> }
 
     private suspend fun <R> getData(
         pathSegments: String,
         mode: WorldKind,
         vararg query: Pair<String, String>,
-        decode: (JsonElement) -> R,
+        decode: (JsonElement, String?) -> R,
     ): R = withContext(Dispatchers.IO) {
         val url = baseHttpUrl.newBuilder().addPathSegments(pathSegments)
         query.forEach { (name, value) -> url.addQueryParameter(name, value) }
+        if (mode == WorldKind.Wander && adventureModel == ADVENTURE_15_MODEL &&
+            (pathSegments == "worlds" || pathSegments == "travels")
+        ) {
+            url.addQueryParameter("model", adventureModel)
+        }
         val request = Request.Builder()
             .url(url.build())
             .get()
@@ -166,7 +192,7 @@ internal class DemoGatewayClient(
         pathSegments: String,
         body: T,
         mode: WorldKind,
-        noinline decode: (JsonElement) -> R,
+        noinline decode: (JsonElement, String?) -> R,
     ): R = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(baseHttpUrl.newBuilder().addPathSegments(pathSegments).build())
@@ -179,12 +205,14 @@ internal class DemoGatewayClient(
     private fun Request.Builder.gatewayHeaders(mode: WorldKind? = null): Request.Builder {
         header("Accept", "application/json")
         header("Content-Type", "application/json")
+        header("User-Agent", USER_AGENT)
         if (mode != null) header("X-Happy-Oyster-Mode", mode.serverMode.toString())
+        if (mode == WorldKind.Wander) header(MODEL_HEADER, adventureModel)
         return this
     }
 
     private fun <T> executeRoot(request: Request, decode: (JsonElement) -> T): T {
-        val root = readJson(request)
+        val (root, _) = readJson(request)
         failIfLocalError(root)
         return try {
             decode(root)
@@ -193,8 +221,8 @@ internal class DemoGatewayClient(
         }
     }
 
-    private fun <T> executeData(request: Request, decode: (JsonElement) -> T): T {
-        val root = readJson(request)
+    private fun <T> executeData(request: Request, decode: (JsonElement, String?) -> T): T {
+        val (root, route) = readJson(request)
         failIfLocalError(root)
         val envelopeRoot = (root as? JsonObject)?.get("output") ?: root
         val envelope = try {
@@ -217,16 +245,16 @@ internal class DemoGatewayClient(
         }
         val data = envelope.data ?: JsonObject(emptyMap())
         return try {
-            decode(data)
+            decode(data, route)
         } catch (error: SerializationException) {
             throw fail("Unexpected gateway data", cause = error)
         }
     }
 
-    private fun readJson(request: Request): JsonElement {
+    private fun readJson(request: Request): Pair<JsonElement, String?> {
         val response = try {
             client.newCall(request).execute().use { result ->
-                HttpResponse(result.code, result.isSuccessful, result.body?.string().orEmpty())
+                HttpResponse(result.code, result.isSuccessful, result.body?.string().orEmpty(), result.header(MODEL_HEADER))
             }
         } catch (error: IOException) {
             throw fail("Network error", cause = error)
@@ -239,7 +267,7 @@ internal class DemoGatewayClient(
         if (!response.isSuccessful) {
             throw fail("HTTP ${response.statusCode}")
         }
-        return root
+        return root to response.route
     }
 
     private fun failIfLocalError(root: JsonElement) {
@@ -263,6 +291,7 @@ internal class DemoGatewayClient(
     }
 
     private companion object {
+        private const val MODEL_HEADER = "X-Happy-Oyster-Model"
         private const val USER_AGENT = "happy-oyster-sdk-demo/android/1.0"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val DEFAULT_CLIENT = OkHttpClient.Builder()
@@ -294,6 +323,7 @@ private data class HttpResponse(
     val statusCode: Int,
     val isSuccessful: Boolean,
     val body: String,
+    val route: String?,
 )
 
 /** Builds only the fields accepted by the selected OpenAPI creation mode. */
@@ -307,12 +337,10 @@ internal fun buildCreateWorldRequest(
     creationModel: StoryCreationModel = StoryCreationModel.Simple,
     scriptList: ScriptListPayload? = null,
     inputImages: List<String> = emptyList(),
-    userAgent: String = "happy-oyster-sdk-demo/android/1.0",
-    model: String? = null,
+    adventureModel: String = ADVENTURE_MODEL,
 ): CreateWorldRequest {
     val isScriptList = kind == WorldKind.Story && creationModel == StoryCreationModel.ScriptList
     val trimmedPrompt = prompt.trim()
-    val worldModel = model?.trim()?.takeIf(String::isNotEmpty)
     if (!isScriptList) {
         require(trimmedPrompt.codePointCount(0, trimmedPrompt.length) in 1..2000) {
             "A prompt of 1 to 2000 characters is required"
@@ -329,17 +357,17 @@ internal fun buildCreateWorldRequest(
                 "Acting requires a 9:16 or 16:9 aspect ratio"
             }
             CreateWorldRequest(
-                mode = kind.serverMode, model = worldModel, prompt = trimmedPrompt, uploadMode = "first_frame",
+                mode = kind.serverMode, prompt = trimmedPrompt, uploadMode = "first_frame",
                 firstFrameImage = imageRef, resolution = resolution.wireValue,
-                aspectRatio = actingAspectRatio, userAgent = userAgent,
+                aspectRatio = actingAspectRatio,
             )
         }
         isScriptList -> {
             require(scriptList != null) { "ScriptList content is required" }
             CreateWorldRequest(
-                mode = kind.serverMode, model = worldModel, creationModel = creationModel.wireValue,
+                mode = kind.serverMode, creationModel = creationModel.wireValue,
                 resolution = resolution.wireValue, firstFrameImage = imageRef,
-                scriptList = scriptList, userAgent = userAgent,
+                scriptList = scriptList,
             )
         }
         kind == WorldKind.Story -> {
@@ -348,16 +376,16 @@ internal fun buildCreateWorldRequest(
                 "Story supports at most $MAX_STORY_REFERENCE_IMAGES reference images"
             }
             CreateWorldRequest(
-                mode = kind.serverMode, model = worldModel, creationModel = StoryCreationModel.Simple.wireValue,
+                mode = kind.serverMode, creationModel = StoryCreationModel.Simple.wireValue,
                 prompt = trimmedPrompt, resolution = resolution.wireValue,
                 inputImages = references.map { it.toDemoImageRef() }.takeIf { it.isNotEmpty() },
-                userAgent = userAgent,
             )
         }
         else -> CreateWorldRequest(
-            mode = kind.serverMode, model = worldModel, creationModel = StoryCreationModel.Simple.wireValue,
+            mode = kind.serverMode, model = adventureModel.takeIf { it == ADVENTURE_15_MODEL },
+            creationModel = StoryCreationModel.Simple.wireValue,
             prompt = trimmedPrompt, perspective = cameraView.wireValue, uploadMode = "first_frame",
-            firstFrameImage = imageRef, resolution = resolution.wireValue, userAgent = userAgent,
+            firstFrameImage = imageRef, resolution = resolution.wireValue.takeIf { adventureModel == ADVENTURE_15_MODEL },
         )
     }
 }

@@ -171,6 +171,9 @@ internal fun HistoryTab(
                                 )
                                 TravelStatusBadge(travel.status.orEmpty())
                             }
+                            travel.model?.let {
+                                Text(stringResource(R.string.travel_session_model, it), style = MaterialTheme.typography.bodySmall)
+                            }
                             TravelMetaLine(
                                 durationSec = travel.durationSec,
                                 timeText = (travel.createdAt ?: travel.endedAt).readableSdkDemoDateTime(language),

@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="world_model_input">World model (optional)</string>
-    <string name="world_model_default_hint">Leave blank to use the server default for this mode.</string>
+    <string name="world_model_input">Adventure model</string>
+    <string name="adventure_model_busy">Wait for world creation or session entry to finish before switching models.</string>
+    <string name="error_duration">Enter a whole number of seconds supported by this model, or leave it blank for the default.</string>
+    <string name="error_model_mismatch">The world could not be matched to this model. Check your gateway version and model selection. Create a new world to try another model.</string>
+    <string name="error_content_rejected">The service declined this input. Try different content.</string>
+    <string name="error_model_busy">The concurrency limit for this model has been reached. Try again later.</string>
+    <string name="error_instruction_unavailable">Text instructions are temporarily unavailable. Try again later.</string>
+    <string name="adventure_10">Adventure 1.0</string>
+    <string name="adventure_15">Adventure 1.5</string>
+    <string name="world_model_hint">This selection applies to Create, Play and History. Switch versions to see the Adventure worlds and sessions for each version.</string>
     <string name="world_model_value">World model: %1$s</string>
     <string name="app_name">Happy Oyster SDK Demo</string>
     <string name="status_sdk_error">SDK error %1$d: %2$s</string>
@@ -24,7 +32,7 @@
     <string name="action_start_travel">Start travel</string>
     <string name="action_end_travel">End travel</string>
     <string name="action_send_command">Send command</string>
-    <string name="action_send_instruct">Send instruct</string>
+    <string name="action_send_instruct">Send instruction</string>
     <string name="action_pause_travel">Pause travel</string>
     <string name="action_resume_travel">Resume travel</string>
     <string name="action_rewind_travel">Rewind travel</string>
@@ -164,8 +172,8 @@
     <string name="rewind_sec">Rewind sec</string>
     <string name="rewind_sec_hint">Multiple of 4; non-multiples floored server-side</string>
     <string name="rewind">Rewind</string>
-    <string name="directing_instruct">Directing instruct</string>
-    <string name="send_instruct">Send instruct</string>
+    <string name="directing_instruct">Instruction</string>
+    <string name="send_instruct">Send instruction</string>
     <string name="end_travel">End travel</string>
     <string name="adventure_translation">Move</string>
     <string name="adventure_rotation">Camera</string>
@@ -179,7 +187,6 @@
     <string name="rotate_left">←</string>
     <string name="rotate_right">→</string>
     <string name="attack">Attack</string>
-    <string name="squat">Crouch</string>
     <string name="jump">Jump</string>
     <string name="sprint">Sprint</string>
     <string name="script_list_instruct_disabled">This world uses ScriptList mode, so live instructs are not supported.</string>
@@ -214,25 +221,19 @@
     <string name="travel_model_unreported">Not reported by the server</string>
     <string name="adventure_switch_stance">Switch stance</string>
     <string name="adventure_wave">Wave</string>
-    <string name="adventure_nod">Nod</string>
-    <string name="adventure_shake_head">Shake head</string>
+    <string name="adventure_thumbs_up">Thumbs up</string>
     <string name="adventure_clap">Clap</string>
     <string name="adventure_sit_down">Sit down</string>
     <string name="adventure_stand_up">Stand up</string>
     <string name="adventure_pick_up">Pick up</string>
-    <string name="adventure_put_down">Put down</string>
-    <string name="adventure_ride_horse">Ride horse</string>
-    <string name="adventure_ride_bicycle">Ride bicycle</string>
-    <string name="adventure_ride_motorcycle">Ride motorcycle</string>
-    <string name="adventure_enter_exit_car">Enter/exit car</string>
-    <string name="adventure_take_cover">Take cover</string>
-    <string name="adventure_car_lights">Toggle lights</string>
-    <string name="adventure_car_horn">Honk horn</string>
+    <string name="adventure_car_lights">Lights on</string>
+    <string name="adventure_car_horn">Honk</string>
     <string name="adventure_duration_label">Duration in seconds (optional)</string>
-    <string name="adventure_duration_hint">Enter whole seconds, or leave blank for the server default.</string>
-    <string name="adventure_duration_v2_hint">Enter any whole number from 60 to 180, or leave blank for the server default.</string>
+    <string name="adventure_duration_hint">Enter 60, 90 or 120 seconds, or leave blank for the server default.</string>
+    <string name="adventure_duration_15_hint">Enter any whole number from 60 to 600, or leave blank for the server default.</string>
     <string name="adventure_duration_effective">Granted duration: %1$d seconds</string>
     <string name="travel_text_instruction">Text instruction</string>
+    <string name="adventure_instruction_too_long">Instructions can contain up to 2,000 characters.</string>
     <string name="instruct_received">The server accepted the instruction.</string>
     <string name="story_instruct_example">Add a golden bridge and move closer.</string>
     <string name="instruct_not_received">The server did not accept the instruction.</string>

@@ -24,12 +24,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.SDKError
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.mergeFrom
@@ -45,6 +48,23 @@ internal fun OptionRow(label: String, content: @Composable RowScope.() -> Unit) 
             content = content,
         )
     }
+}
+
+@Composable
+internal fun AdventureModelPicker(model: String, onChange: (String) -> Unit) {
+    OptionRow(stringResource(R.string.world_model_input)) {
+        SelectButton(stringResource(R.string.adventure_10), model == ADVENTURE_MODEL) {
+            onChange(ADVENTURE_MODEL)
+        }
+        SelectButton(stringResource(R.string.adventure_15), model == ADVENTURE_15_MODEL) {
+            onChange(ADVENTURE_15_MODEL)
+        }
+    }
+    Text(
+        text = stringResource(R.string.world_model_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -113,6 +133,11 @@ internal fun SDKError.sdkDemoMessage(context: Context): String {
         106002 -> R.string.sdk_error_response_parse_failed
         106003 -> R.string.sdk_error_invalid_gateway_response
         108001 -> R.string.sdk_error_remote_feature_disabled
+        400003, 400004 -> R.string.error_duration
+        400005, 409001, 409002 -> R.string.error_model_mismatch
+        403004, 403005 -> R.string.error_content_rejected
+        429003, 429004 -> R.string.error_model_busy
+        500002, 500003 -> R.string.error_instruction_unavailable
         else -> null
     }
     return summaryResId?.let(context::getString)
@@ -132,6 +157,10 @@ internal fun DemoGatewayException.sdkDemoMessage(context: Context): String {
         .orEmpty()
 
     val summary = when {
+        errorCode == "MODEL_ROUTE_MISMATCH" || code == 400005 ->
+            context.getString(R.string.error_model_mismatch)
+        code == 403004 || code == 403005 -> context.getString(R.string.error_content_rejected)
+        code == 429003 || code == 429004 -> context.getString(R.string.error_model_busy)
         code == 403003 || reason.contains("main API Key", ignoreCase = true) ->
             context.getString(R.string.gateway_error_main_api_key)
         reason.contains("firstFrameImage.base64", ignoreCase = true) &&

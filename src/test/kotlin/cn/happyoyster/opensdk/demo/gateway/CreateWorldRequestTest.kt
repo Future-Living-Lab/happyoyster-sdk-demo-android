@@ -2,6 +2,8 @@ package cn.happyoyster.opensdk.demo.gateway
 
 import cn.happyoyster.opensdk.demo.app.CreateWorldForm
 import cn.happyoyster.opensdk.demo.app.ReferenceImageInput
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,9 +33,13 @@ class CreateWorldRequestTest {
     }
 
     @Test
-    fun adventureCarriesSelectedResolutionAndPerspective() {
+    fun onlyAdventure15SendsModelAndResolutionForWander() {
+        val legacy = request(WorldKind.Wander)
+        assertNull(legacy.model)
+        assertNull(legacy.resolution)
         StoryResolution.entries.forEach { resolution ->
-            val body = request(WorldKind.Wander, resolution = resolution)
+            val body = request(WorldKind.Wander, resolution = resolution, adventureModel = ADVENTURE_15_MODEL)
+            assertEquals(ADVENTURE_15_MODEL, body.model)
             assertEquals(resolution.wireValue, body.resolution)
             assertEquals("first_person", body.perspective)
             assertEquals("simple", body.creationModel)
@@ -88,15 +94,15 @@ class CreateWorldRequestTest {
     }
 
     @Test
-    fun modeSwitchDropsWorldModelImageAndScriptListFields() {
+    fun modeSwitchDropsImageAndScriptListFields() {
         val switched = CreateWorldForm(
-            worldModel = "adventure-model",
             firstFrameImageUrl = "https://example.com/first.png",
             referenceImages = listOf(ReferenceImageInput(value = "https://example.com/ref.png")),
             scriptListPresetId = "preset", scriptListSynopsis = "synopsis", scriptListDraft = "draft",
         ).switchWorldKind(WorldKind.Story)
         assertEquals(WorldKind.Story, switched.worldKind)
-        assertTrue(switched.worldModel.isEmpty())
+        assertNull(request(WorldKind.Story, adventureModel = ADVENTURE_15_MODEL).model)
+        assertNull(request(WorldKind.Acting, adventureModel = ADVENTURE_15_MODEL).model)
         assertTrue(switched.firstFrameImageUrl.isEmpty())
         assertTrue(switched.referenceImages.isEmpty())
         assertNull(switched.scriptListPresetId)
@@ -112,8 +118,10 @@ class CreateWorldRequestTest {
         references: List<String> = emptyList(),
         creationModel: StoryCreationModel = StoryCreationModel.Simple,
         scriptList: ScriptListPayload? = null,
+        adventureModel: String = ADVENTURE_MODEL,
     ): CreateWorldRequest = buildCreateWorldRequest(
         kind = kind, prompt = prompt, firstFrameImageUrl = firstFrame,
+        adventureModel = adventureModel,
         cameraView = CameraView.FirstPerson, resolution = resolution,
         inputImages = references, creationModel = creationModel, scriptList = scriptList,
     )

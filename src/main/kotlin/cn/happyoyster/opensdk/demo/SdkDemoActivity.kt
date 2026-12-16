@@ -189,6 +189,8 @@ private fun SdkDemoApp() {
                         when (state.selectedTab) {
                             DemoTab.Create -> CreateTab(
                                 form = state.createForm,
+                                adventureModel = state.config.adventureModel,
+                                onAdventureModelChange = state::selectAdventureModel,
                                 creating = state.creatingWorld,
                                 scriptListPresets = state.scriptListPresets,
                                 onFormChange = { state.createForm = it },
@@ -256,6 +258,7 @@ private fun SdkDemoApp() {
                             )
                             DemoTab.Profile -> ProfileTab(
                                 config = state.config,
+                                onAdventureModelChange = state::selectAdventureModel,
                                 onConfigChange = state::persist,
                                 onApplyConfiguration = state::applyEndpointConfiguration,
                             )

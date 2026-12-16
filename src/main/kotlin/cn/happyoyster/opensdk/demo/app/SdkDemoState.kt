@@ -6,6 +6,7 @@ import cn.happyoyster.opensdk.CreationModelValue
 import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.TravelStatusValue
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
 import cn.happyoyster.opensdk.demo.gateway.CameraView
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
@@ -26,14 +27,16 @@ internal data class ActiveTravel(
     val videoView: SurfaceView,
 )
 
-internal fun StartTravelData.canSendText(status: TravelStatusValue?): Boolean {
-    if (creationModel == CreationModelValue.ScriptList) return false
-    return when (mode) {
-        ModeValue.Adventure -> status == TravelStatusValue.Running
-        ModeValue.Directing, ModeValue.Acting -> status == TravelStatusValue.Running || status == TravelStatusValue.Paused
+internal val StartTravelData.supportsText: Boolean
+    get() = creationModel != CreationModelValue.ScriptList && when (mode) {
+        ModeValue.Adventure -> model == ADVENTURE_15_MODEL
+        ModeValue.Directing, ModeValue.Acting -> true
         else -> false
     }
-}
+
+internal fun StartTravelData.canSendText(status: TravelStatusValue?): Boolean =
+    supportsText && (status == TravelStatusValue.Running ||
+        (mode != ModeValue.Adventure && status == TravelStatusValue.Paused))
 
 internal data class ReferenceImageInput(
     val id: String = UUID.randomUUID().toString(),
@@ -43,7 +46,6 @@ internal data class ReferenceImageInput(
 /** Inputs of the Create tab, kept together so the form travels as one value. */
 internal data class CreateWorldForm(
     val worldKind: WorldKind = WorldKind.Wander,
-    val worldModel: String = "",
     val cameraView: CameraView = CameraView.FirstPerson,
     val resolution: StoryResolution = StoryResolution.P720,
     val actingAspectRatio: String = "9:16",
@@ -56,7 +58,7 @@ internal data class CreateWorldForm(
     val scriptListDraft: String = "",
 ) {
     fun switchWorldKind(kind: WorldKind): CreateWorldForm =
-        copy(worldKind = kind, worldModel = "", storyCreationModel = StoryCreationModel.Simple)
+        copy(worldKind = kind, storyCreationModel = StoryCreationModel.Simple)
             .clearScriptListFields()
 
     /** Drops image and ScriptList inputs that do not apply to the new creation mode. */

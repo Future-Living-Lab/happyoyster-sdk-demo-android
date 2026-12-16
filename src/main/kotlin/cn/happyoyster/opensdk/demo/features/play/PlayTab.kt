@@ -45,8 +45,8 @@ import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.SdkDemoLog
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogKind
 import cn.happyoyster.opensdk.demo.app.DemoPageStatus
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
-import cn.happyoyster.opensdk.demo.features.travel.isAdventure2Model
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import cn.happyoyster.opensdk.demo.gateway.toWorldKindOrNull
@@ -309,7 +309,10 @@ private fun WorldCard(
                     onValueChange = { duration = it },
                     label = { Text(stringResource(R.string.adventure_duration_label)) },
                     supportingText = {
-                        Text(stringResource(if (world.model.isAdventure2Model()) R.string.adventure_duration_v2_hint else R.string.adventure_duration_hint))
+                        val hint = if (world.model == ADVENTURE_15_MODEL) {
+                            R.string.adventure_duration_15_hint
+                        } else R.string.adventure_duration_hint
+                        Text(stringResource(hint))
                     },
                     isError = !validDuration,
                     singleLine = true,
@@ -344,7 +347,11 @@ private fun WorldStatusBadge(label: String) {
 internal fun isValidAdventureDuration(input: String, model: String?): Boolean {
     if (input.isBlank()) return true
     val seconds = input.trim().toIntOrNull() ?: return false
-    return !model.isAdventure2Model() || seconds in 60..180
+    return if (model == ADVENTURE_15_MODEL) {
+        seconds in 60..600
+    } else {
+        seconds == 60 || seconds == 90 || seconds == 120
+    }
 }
 
 private fun DemoWorld.isPreviewGenerating(): Boolean =

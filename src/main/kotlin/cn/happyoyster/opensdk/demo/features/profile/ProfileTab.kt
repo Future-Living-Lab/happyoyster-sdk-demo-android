@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
+import cn.happyoyster.opensdk.demo.ui.AdventureModelPicker
 import cn.happyoyster.opensdk.demo.ui.OptionRow
 import cn.happyoyster.opensdk.demo.ui.DemoButton
 import cn.happyoyster.opensdk.demo.ui.DemoCard
@@ -32,6 +33,7 @@ import cn.happyoyster.opensdk.demo.ui.isHttpUrl
 @Composable
 internal fun ProfileTab(
     config: SdkDemoConfig,
+    onAdventureModelChange: (String) -> Unit,
     onConfigChange: (SdkDemoConfig) -> Unit,
     onApplyConfiguration: (gatewayBaseUrl: String, sdkApiHost: String) -> Unit,
 ) {
@@ -90,6 +92,7 @@ internal fun ProfileTab(
         }
         DemoCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AdventureModelPicker(config.adventureModel, onAdventureModelChange)
                 OptionRow(stringResource(R.string.language)) {
                     SelectButton(
                         label = stringResource(R.string.language_chinese),

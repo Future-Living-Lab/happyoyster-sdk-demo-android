@@ -11,16 +11,18 @@ internal data class SdkDemoConfig(
     val token: String,
     val tokenExpiresAtSec: Long,
     val language: SdkDemoLanguage,
+    val adventureModel: String = ADVENTURE_MODEL,
 ) {
     fun modelForMode(worldMode: String): String? = when (worldMode.trim().lowercase(Locale.ROOT)) {
-        "1", "wander", "adventure" -> ADVENTURE_MODEL
+        "1", "wander", "adventure" -> adventureModel
         "2", "story", "direct", "directing" -> DIRECTING_MODEL
         "3", "acting" -> ACTING_MODEL
         else -> null
     }
 }
 
-private const val ADVENTURE_MODEL = "happyoyster-1.0-adventure"
+internal const val ADVENTURE_MODEL = "happyoyster-1.0-adventure"
+internal const val ADVENTURE_15_MODEL = "happyoyster-1.5-adventure"
 private const val DIRECTING_MODEL = "happyoyster-1.0-directing"
 private const val ACTING_MODEL = "happyoyster-1.0-acting"
 
@@ -46,13 +48,15 @@ internal class SdkDemoConfigStore(context: Context) {
             token = prefs.getString(KEY_TOKEN, "").orEmpty(),
             tokenExpiresAtSec = prefs.getLong(KEY_TOKEN_EXPIRES_AT_SEC, 0L),
             language = prefs.languageOrDefault(),
+            adventureModel = prefs.getString(KEY_ADVENTURE_MODEL, null)
+                ?.takeIf { it == ADVENTURE_15_MODEL } ?: ADVENTURE_MODEL,
         )
 
     fun save(config: SdkDemoConfig) {
         prefs.edit()
             .putString(KEY_GATEWAY_BASE_URL, config.gatewayBaseUrl)
             .putString(KEY_SDK_API_HOST, config.sdkApiHost)
-            .remove(KEY_ADVENTURE_MODEL)
+            .putString(KEY_ADVENTURE_MODEL, config.adventureModel)
             .remove(KEY_DIRECTING_MODEL)
             .remove(KEY_ACTING_MODEL)
             .putString(KEY_TOKEN, config.token)

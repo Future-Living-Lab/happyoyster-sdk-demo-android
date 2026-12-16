@@ -19,6 +19,7 @@ import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfigStore
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
+import cn.happyoyster.opensdk.demo.features.travel.isValidAdventureInstruction
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayClient
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import cn.happyoyster.opensdk.demo.gateway.DemoTravel
@@ -173,13 +174,12 @@ internal class SdkDemoAppState(
                 .also { cachedLocalizedContext = language to it }
         }
 
-    private var cachedGatewayClient: Pair<String, DemoGatewayClient>? = null
+    private var cachedGatewayClient: DemoGatewayClient? = null
     private val gatewayClient: DemoGatewayClient?
         get() {
             val url = config.gatewayBaseUrl.takeIf { it.isHttpUrl() } ?: return null
-            cachedGatewayClient
-                ?.let { (cachedUrl, client) -> if (cachedUrl == url) return client }
-            return DemoGatewayClient(url).also { cachedGatewayClient = url to it }
+            return cachedGatewayClient ?: DemoGatewayClient(url, adventureModel = config.adventureModel)
+                .also { cachedGatewayClient = it }
         }
 
     private val listener = object : HappyOysterListener {
@@ -242,6 +242,17 @@ internal class SdkDemoAppState(
         sdkSession.updateToken(config.token)
     }
 
+    fun selectAdventureModel(model: String) {
+        if (model == config.adventureModel || activeTravel != null) return
+        if (creatingWorld || startingTravel) {
+            toast(R.string.adventure_model_busy)
+            return
+        }
+        persist(config.copy(adventureModel = model))
+        resetGatewayState()
+        error = null
+    }
+
     fun applyEndpointConfiguration(
         gatewayBaseUrl: String,
         sdkApiHost: String,
@@ -259,34 +270,7 @@ internal class SdkDemoAppState(
             ),
         )
         if (environmentChanged || !config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
-            gatewayEpoch += 1
-            worldListJob?.cancel()
-            travelListJob?.cancel()
-            worldPager = null
-            travelPager = null
-            listedWorldIds = null
-            travelCache = DemoTravelListCache()
-            listErrors.clear()
-            worldPageStatus = DemoPageStatus.Complete
-            travelPageStatus = DemoPageStatus.Complete
-            loadingWorldDetailIds.clear()
-            worldBuildJobs.values.forEach { it.cancel() }
-            worldBuildJobs.clear()
-            retainedCreatedWorldIds.clear()
-            deletedWorldIds.clear()
-            worlds = emptyList()
-            travels = emptyList()
-            refreshingWorlds = false
-            refreshingTravels = false
-            artifactsByTravelId = emptyMap()
-            artifactLoadingTravelIds = emptySet()
-            artifactPendingTravelIds = emptySet()
-            artifactFailedTravelIds = emptySet()
-            artifactRequestedTravelIds = emptySet()
-            worldDetailsById = emptyMap()
-            coverRequestedWorldIds = emptySet()
-            coverLoadingWorldIds = emptySet()
-            inaccessibleWorldDetailIds.clear()
+            resetGatewayState()
         }
         if (!config.gatewayBaseUrl.isHttpUrl() || !config.sdkApiHost.isApiHost()) {
             error = null
@@ -311,6 +295,39 @@ internal class SdkDemoAppState(
                     )
                 }
         }
+    }
+
+    // Adventure versions use isolated World and Travel namespaces, even on the same host.
+    private fun resetGatewayState() {
+        gatewayEpoch += 1
+        cachedGatewayClient = null
+        worldListJob?.cancel()
+        travelListJob?.cancel()
+        worldPager = null
+        travelPager = null
+        listedWorldIds = null
+        travelCache = DemoTravelListCache()
+        listErrors.clear()
+        worldPageStatus = DemoPageStatus.Complete
+        travelPageStatus = DemoPageStatus.Complete
+        loadingWorldDetailIds.clear()
+        worldBuildJobs.values.forEach { it.cancel() }
+        worldBuildJobs.clear()
+        retainedCreatedWorldIds.clear()
+        deletedWorldIds.clear()
+        worlds = emptyList()
+        travels = emptyList()
+        refreshingWorlds = false
+        refreshingTravels = false
+        artifactsByTravelId = emptyMap()
+        artifactLoadingTravelIds = emptySet()
+        artifactPendingTravelIds = emptySet()
+        artifactFailedTravelIds = emptySet()
+        artifactRequestedTravelIds = emptySet()
+        worldDetailsById = emptyMap()
+        coverRequestedWorldIds = emptySet()
+        coverLoadingWorldIds = emptySet()
+        inaccessibleWorldDetailIds.clear()
     }
 
     fun selectTab(tab: DemoTab) {
@@ -627,7 +644,6 @@ internal class SdkDemoAppState(
                 ) {
                     requireGatewayClient().createWorld(
                         kind = form.worldKind,
-                        model = form.worldModel,
                         prompt = form.prompt,
                         firstFrameImageUrl = form.firstFrameImageUrl,
                         cameraView = form.cameraView,
@@ -728,6 +744,9 @@ internal class SdkDemoAppState(
                     val model = requireNotNull(config.modelForMode(world.mode)) {
                         "Unsupported world mode or missing model: ${world.mode}"
                     }
+                    if (world.mode.toWorldKindOrNull() == WorldKind.Wander && model != world.model) {
+                        throw DemoGatewayException("Adventure route changed", errorCode = "MODEL_ROUTE_MISMATCH")
+                    }
                     if (!hasFreshToken()) {
                         refreshTokenNow()
                     }
@@ -823,6 +842,7 @@ internal class SdkDemoAppState(
     fun sendInstruct() {
         val travel = activeTravel ?: return
         val content = instructText.trim()
+        if (travel.data.mode == ModeValue.Adventure && !content.isValidAdventureInstruction()) return
         if (content.isEmpty() || sendingInstruct || endingTravel || pausing || recovering || !travel.data.canSendText(travelStatus)) return
         sendingInstruct = true
         error = null

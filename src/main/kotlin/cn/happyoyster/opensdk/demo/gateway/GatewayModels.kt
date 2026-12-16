@@ -68,7 +68,6 @@ internal data class CreateWorldRequest(
     val creationModel: String? = null,
     val scriptList: ScriptListPayload? = null,
     val aspectRatio: String? = null,
-    val userAgent: String,
 )
 
 @Serializable
@@ -269,6 +268,7 @@ internal data class DemoTravel(
     val errorMessage: String? = null,
     @Serializable(with = WorldModeSerializer::class)
     val mode: String? = null,
+    val model: String? = null,
     val durationSec: Int? = null,
     val createdAt: String? = null,
     val endedAt: String? = null,

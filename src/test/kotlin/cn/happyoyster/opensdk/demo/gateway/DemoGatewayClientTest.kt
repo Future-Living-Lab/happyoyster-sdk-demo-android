@@ -1,5 +1,9 @@
 package cn.happyoyster.opensdk.demo.gateway
 
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_15_MODEL
+import cn.happyoyster.opensdk.demo.config.ADVENTURE_MODEL
+import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
+import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -17,43 +21,88 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class DemoGatewayClientTest {
-    @Test fun createUsesOptionalModelAndReadsTheModelFromWorldResponses() = runBlocking {
+    @Test fun sdkAndGatewayUseTheSameAdventureModelAcrossTheLifecycle() = runBlocking {
+        val config = SdkDemoConfig("", "", "", 0, SdkDemoLanguage.English)
+        assertEquals(ADVENTURE_MODEL, config.modelForMode("wander"))
+        val selected = config.copy(adventureModel = ADVENTURE_15_MODEL)
+        assertEquals("happyoyster-1.5-adventure", selected.modelForMode("1"))
+        assertEquals("happyoyster-1.0-directing", selected.modelForMode("story"))
+        assertEquals("happyoyster-1.0-acting", selected.modelForMode("3"))
         val requests = mutableListOf<Request>()
-        val gateway = gateway(requests) { request ->
-            val data = when {
-                request.method == "POST" -> """{"encryptedWorldId":"new","model":"bound-model"}"""
-                request.url.encodedPath.endsWith("/build-status") ->
-                    """{"encryptedWorldId":"new","model":"bound-model","resolution":"720p","width":1280,"height":720}"""
-                !request.url.encodedPath.endsWith("/worlds") -> """{"encryptedWorldId":"new","model":"bound-model"}"""
-                request.header("X-Happy-Oyster-Mode") == "1" ->
-                    """{"items":[{"encryptedWorldId":"new","model":"bound-model"},{"encryptedWorldId":"old"}]}"""
-                else -> """{"items":[]}"""
+        val gateway = gateway(requests, selected.adventureModel, ADVENTURE_15_MODEL) { request ->
+            val data = when (request.url.pathSegments.last()) {
+                "worlds" -> if (request.method == "POST") """{"encryptedWorldId":"new","model":"$ADVENTURE_15_MODEL"}"""
+                    else """{"items":[{"encryptedWorldId":"new"}]}"""
+                "build-status" -> """{"encryptedWorldId":"new","model":"$ADVENTURE_15_MODEL","resolution":"720p","width":1280,"height":720}"""
+                "detail" -> """{"encryptedWorldId":"new","model":"$ADVENTURE_15_MODEL"}"""
+                "travel-credential" -> """{"encryptedWorldId":"new","ticket":"example"}"""
+                "travels" -> """{"items":[{"encryptedTravelId":"t","model":"$ADVENTURE_15_MODEL"}]}"""
+                "temp-api-key" -> return@gateway """{"token":"example","expires_at":1234}"""
+                else -> "{}"
             }
             """{"code":0,"data":$data}"""
         }
-        for (model in listOf("  requested-model  ", "  ")) {
-            val created = gateway.createWorld(
-                WorldKind.Wander, "A city", "https://example.com/city.png", CameraView.FirstPerson,
-                StoryResolution.P720, model = model,
-            )
-            assertEquals("bound-model", created.model)
-            val payload = Buffer()
-            requests.last().body!!.writeTo(payload)
-            val body = Json.parseToJsonElement(payload.readUtf8()).jsonObject
-            if (model.isBlank()) assertFalse(body.containsKey("model"))
-            else assertEquals("requested-model", body.getValue("model").jsonPrimitive.content)
-            assertEquals("simple", body.getValue("creationModel").jsonPrimitive.content)
-        }
+        val created = gateway.createWorld(
+            WorldKind.Wander, "A city", "https://example.com/city.png", CameraView.FirstPerson, StoryResolution.P720,
+        )
+        assertEquals(ADVENTURE_15_MODEL, created.model)
+        val payload = Buffer()
+        requests.single().body!!.writeTo(payload)
+        val body = Json.parseToJsonElement(payload.readUtf8()).jsonObject
+        assertFalse(body.containsKey("userAgent"))
+        assertEquals(ADVENTURE_15_MODEL, body.getValue("model").jsonPrimitive.content)
+        assertEquals("720p", body.getValue("resolution").jsonPrimitive.content)
         val built = gateway.getBuildStatus("new", WorldKind.Wander)
-        assertEquals("bound-model", built.model)
+        assertEquals(ADVENTURE_15_MODEL, built.model)
         assertEquals("720p", built.resolution)
         assertEquals(1280, built.width)
         assertEquals(720, built.height)
         val refreshed = built.mergeFrom(DemoWorld("new"))
         assertEquals(built.width, refreshed.width)
         assertEquals(built.height, refreshed.height)
-        assertEquals("bound-model", gateway.getWorldDetail("new", WorldKind.Wander).model)
-        assertEquals(listOf("bound-model", null), gateway.listWorlds(WorldKind.Wander, 1, 20).items.map { it.model })
+        assertEquals(ADVENTURE_15_MODEL, gateway.getWorldDetail("new", WorldKind.Wander).model)
+        assertEquals(ADVENTURE_15_MODEL, gateway.listWorlds(WorldKind.Wander, 1, 20).items.single().model)
+        gateway.getTravelCredential("new", WorldKind.Wander)
+        assertEquals(ADVENTURE_15_MODEL, gateway.listTravels(WorldKind.Wander, 1, 20).items.single().model)
+        gateway.getTravelArtifacts("t", WorldKind.Wander)
+        gateway.deleteWorld("new", WorldKind.Wander)
+        assertEquals(8, requests.size)
+        assertEquals(listOf(ADVENTURE_15_MODEL, ADVENTURE_15_MODEL),
+            requests.mapNotNull { it.url.queryParameter("model") })
+        for (req in requests) {
+            assertEquals("1", req.header("X-Happy-Oyster-Mode"))
+            assertEquals(selected.modelForMode("wander"), req.header("X-Happy-Oyster-Model"))
+            assertEquals(null, req.url.queryParameter("userAgent"))
+        }
+        gateway.mintTempApiKey()
+        assertEquals(null, requests.last().header("X-Happy-Oyster-Model"))
+    }
+
+    @Test fun mismatchedAdventureResponseCannotEnterTheCurrentList() = runBlocking {
+        val client = gateway(mutableListOf(), ADVENTURE_15_MODEL) {
+            """{"code":0,"data":{"items":[{"encryptedWorldId":"old","model":"$ADVENTURE_MODEL"}]}}"""
+        }
+        try {
+            client.listWorlds(WorldKind.Wander, 1, 20)
+            fail("Expected a model mismatch")
+        } catch (e: DemoGatewayException) {
+            assertEquals("MODEL_ROUTE_MISMATCH", e.errorCode)
+        }
+    }
+
+    @Test fun unversionedRowsFromAnOldGatewayCannotBeTreatedAsAdventure15() = runBlocking {
+        val client = gateway(mutableListOf(), ADVENTURE_15_MODEL) {
+            """{"code":0,"data":{"items":[{"encryptedWorldId":"old","encryptedTravelId":"t"}]}}"""
+        }
+        for (worlds in listOf(true, false)) {
+            try {
+                if (worlds) client.listWorlds(WorldKind.Wander, 1, 20)
+                else client.listTravels(WorldKind.Wander, 1, 20)
+                fail("Expected an unconfirmed gateway route")
+            } catch (e: DemoGatewayException) {
+                assertEquals("MODEL_ROUTE_MISMATCH", e.errorCode)
+            }
+        }
     }
 
     @Test fun listsRouteEveryModeAndNormalizeMissingMode() = runBlocking {
@@ -66,6 +115,8 @@ class DemoGatewayClientTest {
         assertEquals(listOf("wander", "story", "acting"), WorldKind.entries.map { gateway.listWorlds(it, 1, 20).items.single().mode })
         assertEquals(listOf("wander", "story", "acting"), WorldKind.entries.map { gateway.listTravels(it, 1, 20).items.single().mode })
         assertEquals(listOf("1", "2", "3", "1", "2", "3"), requests.map { it.header("X-Happy-Oyster-Mode") })
+        assertEquals(listOf(ADVENTURE_MODEL, null, null, ADVENTURE_MODEL, null, null),
+            requests.map { it.header("X-Happy-Oyster-Model") })
         assertEquals(listOf("1", "2", "3"), requests.take(3).map { it.url.queryParameter("mode") })
     }
 
@@ -143,13 +194,19 @@ class DemoGatewayClientTest {
         }
     }
 
-    private fun gateway(requests: MutableList<Request>, body: (Request) -> String): DemoGatewayClient {
+    private fun gateway(
+        requests: MutableList<Request>,
+        adventureModel: String = ADVENTURE_MODEL,
+        confirmedRoute: String? = null,
+        body: (Request) -> String,
+    ): DemoGatewayClient {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .apply { confirmedRoute?.let { header("X-Happy-Oyster-Model", it) } }
                 .body(body(request).toResponseBody("application/json".toMediaType())).build()
         }.build()
-        return DemoGatewayClient("https://example.com/server-api", client)
+        return DemoGatewayClient("https://example.com/server-api", client, adventureModel)
     }
 }

@@ -180,7 +180,7 @@ internal class SdkDemoAppState(
                 .also { cachedLocalizedContext = language to it }
         }
 
-    private var temporaryKey: TempApiKey? = null
+    private val temporaryKeys = TravelKeyCache()
     private var cachedGatewayClient: DemoGatewayClient? = null
     private val gatewayClient: DemoGatewayClient?
         get() {
@@ -224,11 +224,11 @@ internal class SdkDemoAppState(
         }
     }
 
-    private fun initializeSdkForWorld(world: DemoWorld, model: String, token: String) {
+    private fun initializeSdkForWorld(mode: WorldKind, token: String) {
         val label = "HappyOyster.initialize"
-        SdkDemoLog.add(SdkDemoLogKind.SDK_CALL, label, "mode=${world.mode}, model=$model")
+        SdkDemoLog.add(SdkDemoLogKind.SDK_CALL, label, "mode=${mode.worldMode}, model=${mode.model}")
         awaitingFailureDetail = false
-        sdkSession.initialize(config.sdkApiHost, model, token)
+        sdkSession.initialize(config.sdkApiHostFor(mode), mode.model, token)
         // Re-initialization replaces the SDK runtime and clears its listeners.
         sdkListenerRegistered = false
         sdkSession.addListener(listener)
@@ -244,22 +244,27 @@ internal class SdkDemoAppState(
         sdkListenerRegistered = false
     }
 
-    fun applyEndpointConfiguration(gatewayBaseUrl: String, sdkApiHost: String) {
+    fun applyEndpointConfiguration(gatewayBaseUrl: String, sdkApiHost: String, wanderSdkApiHost: String) {
         if (!canChangeWorld || !gatewayBaseUrl.isGatewayUrl() || !sdkApiHost.isApiHost()) return
+        if (wanderSdkApiHost.isNotBlank() && !wanderSdkApiHost.isApiHost()) return
         val url = gatewayBaseUrl.trim().trimEnd('/')
         val host = sdkApiHost.trim()
+        val wanderHost = wanderSdkApiHost.trim()
         applyingConfiguration = true
         tabErrors.remove(DemoTab.Profile)
         error = null
         scope.launch {
             try {
                 val candidate = DemoGatewayClient(url)
-                val key = requestToken(candidate)
-                val changed = url != config.gatewayBaseUrl || host != config.sdkApiHost
+                val mode = worldQuery().filter.kind ?: WorldKind.Wander
+                val key = requestToken(candidate, mode)
+                val next = config.copy(gatewayBaseUrl = url, sdkApiHost = host, wanderSdkApiHost = wanderHost)
+                val changed = next != config
                 if (changed) resetGatewayState()
                 cachedGatewayClient = candidate
-                temporaryKey = key
-                persist(config.copy(gatewayBaseUrl = url, sdkApiHost = host))
+                temporaryKeys.clear()
+                temporaryKeys[mode] = key
+                persist(next)
                 toast(R.string.config_applied_success)
                 if (changed) selectTab(selectedTab)
             } catch (cancelled: CancellationException) {
@@ -736,12 +741,11 @@ internal class SdkDemoAppState(
                 val mode = requireNotNull(world.mode.toWorldKindOrNull()) {
                     "Unsupported world mode: ${world.mode}"
                 }
-                val model = mode.model
-                if (mode == WorldKind.Wander && model != world.model) {
+                if (mode == WorldKind.Wander && mode.model != world.model) {
                     throw DemoGatewayException("Adventure route changed", errorCode = "MODEL_ROUTE_MISMATCH")
                 }
                 val travelSeconds = mode.tokenCoverageSeconds(maxExperienceTimeSec)
-                entryKey(epoch, travelSeconds)
+                entryKey(epoch, mode, travelSeconds)
                 val credential = SdkDemoLog.gatewayCall(
                     label = "POST /server-api/travel-credential",
                     render = { "world=${it.encryptedWorldId}, expiresIn=${it.expiresIn}" },
@@ -749,8 +753,8 @@ internal class SdkDemoAppState(
                     requireGatewayClient().getTravelCredential(world.encryptedWorldId, mode)
                 }.getOrThrow()
                 // A slow ticket exchange can use up the key's remaining margin.
-                val key = entryKey(epoch, travelSeconds)
-                initializeSdkForWorld(world, model, key.token)
+                val key = entryKey(epoch, mode, travelSeconds)
+                initializeSdkForWorld(mode, key.token)
                 val started = SdkDemoLog.sdkCall(
                     label = "HappyOyster.startTravel(ticket, maxExperienceTimeSec=$maxExperienceTimeSec)",
                     render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, maxExperienceTimeSec=${it.maxExperienceTimeSec}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
@@ -912,21 +916,21 @@ internal class SdkDemoAppState(
         updateScriptDraft = ""
     }
 
-    private suspend fun entryKey(epoch: Long, travelSeconds: Int): TempApiKey {
+    private suspend fun entryKey(epoch: Long, mode: WorldKind, travelSeconds: Int): TempApiKey {
         ensureGatewayEpoch(epoch)
-        temporaryKey?.takeIf { it.isFresh(travelSeconds = travelSeconds) }?.let { return it }
-        val key = requestToken(requireGatewayClient(), travelSeconds)
+        temporaryKeys.fresh(mode, travelSeconds)?.let { return it }
+        val key = requestToken(requireGatewayClient(), mode, travelSeconds)
         ensureGatewayEpoch(epoch)
-        temporaryKey = key
+        temporaryKeys[mode] = key
         return key
     }
 
-    private suspend fun requestToken(client: DemoGatewayClient, travelSeconds: Int = 0) =
+    private suspend fun requestToken(client: DemoGatewayClient, mode: WorldKind, travelSeconds: Int = 0) =
         SdkDemoLog.gatewayCall(
-            label = "POST /server-api/temp-api-key",
+            label = "POST /server-api/temp-api-key model=${mode.model}",
             render = { "expiresAt=${it.expiresAtSec}" },
         ) {
-            client.mintTempApiKey().also {
+            client.mintTempApiKey(mode).also {
                 if (!it.isFresh(travelSeconds = travelSeconds)) {
                     throw DemoGatewayException("Empty or expiring temporary key", errorCode = "TEMP_KEY_TOO_SHORT")
                 }

@@ -52,6 +52,20 @@ internal fun TempApiKey.isFresh(
 internal fun WorldKind.tokenCoverageSeconds(maxExperienceTimeSec: Int?): Int =
     if (this == WorldKind.Wander) maxExperienceTimeSec ?: 60 else 0
 
+/** Models sharing a gateway can use separate workspaces, even in the same region. */
+internal class TravelKeyCache {
+    private val keys = mutableMapOf<WorldKind, TempApiKey>()
+
+    fun fresh(mode: WorldKind, travelSeconds: Int): TempApiKey? =
+        keys[mode]?.takeIf { it.isFresh(travelSeconds = travelSeconds) }
+
+    operator fun set(mode: WorldKind, key: TempApiKey) {
+        keys[mode] = key
+    }
+
+    fun clear() = keys.clear()
+}
+
 internal fun StartTravelData.validateEntry(worldId: String, kind: WorldKind) {
     if (encryptedWorldId != worldId) {
         throw DemoGatewayException("Unexpected session world", errorCode = "WORLD_ID_MISMATCH")

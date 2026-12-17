@@ -154,6 +154,8 @@
     <string name="gateway_base_url_help">USB 端口转发可填 http://127.0.0.1:3000/server-api，其他情况请填设备可访问的地址。</string>
     <string name="sdk_api_host">SDK API Host</string>
     <string name="sdk_api_host_help">只填百炼域名，例如 llm-xxxx.cn-beijing.maas.aliyuncs.com</string>
+    <string name="wander_sdk_api_host">漫游 SDK API Host（选填）</string>
+    <string name="wander_sdk_api_host_help">漫游使用独立工作空间时填写对应域名，留空则使用上方域名。</string>
     <string name="apply_configuration">应用配置</string>
     <string name="applying_configuration">正在验证网关…</string>
     <string name="gateway_url_invalid">请输入完整的 HTTP 或 HTTPS 地址，去掉登录信息、查询参数和片段。</string>

@@ -3,6 +3,7 @@ package cn.happyoyster.opensdk.demo.config
 import android.content.Context
 import androidx.core.content.edit
 import cn.happyoyster.opensdk.demo.BuildConfig
+import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import java.util.Locale
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -10,8 +11,12 @@ internal data class SdkDemoConfig(
     val gatewayBaseUrl: String,
     val sdkApiHost: String,
     val language: SdkDemoLanguage,
+    val wanderSdkApiHost: String = "",
 ) {
     val configured get() = gatewayBaseUrl.isNotBlank() && sdkApiHost.isNotBlank()
+
+    fun sdkApiHostFor(kind: WorldKind): String =
+        if (kind == WorldKind.Wander && wanderSdkApiHost.isNotBlank()) wanderSdkApiHost else sdkApiHost
 }
 
 internal fun String.isGatewayUrl(allowHttp: Boolean = BuildConfig.DEBUG): Boolean {
@@ -59,6 +64,7 @@ internal class SdkDemoConfigStore(context: Context) {
         SdkDemoConfig(
             gatewayBaseUrl = prefs.getString(KEY_GATEWAY_BASE_URL, null)?.takeIf { it.isGatewayUrl() }.orEmpty(),
             sdkApiHost = prefs.getString(KEY_SDK_API_HOST, null)?.takeIf { it.isApiHost() }.orEmpty(),
+            wanderSdkApiHost = prefs.getString(KEY_WANDER_SDK_API_HOST, null)?.takeIf { it.isApiHost() }.orEmpty(),
             language = prefs.languageOrDefault(),
         )
 
@@ -66,6 +72,7 @@ internal class SdkDemoConfigStore(context: Context) {
         prefs.edit {
             putString(KEY_GATEWAY_BASE_URL, config.gatewayBaseUrl)
             putString(KEY_SDK_API_HOST, config.sdkApiHost)
+            putString(KEY_WANDER_SDK_API_HOST, config.wanderSdkApiHost)
             putString(KEY_LANGUAGE, config.language.storageValue)
         }
     }
@@ -74,6 +81,7 @@ internal class SdkDemoConfigStore(context: Context) {
         private const val PREFS_NAME = "happy_oyster_sdk_demo"
         private const val KEY_GATEWAY_BASE_URL = "gateway_base_url"
         private const val KEY_SDK_API_HOST = "sdk_api_host"
+        private const val KEY_WANDER_SDK_API_HOST = "wander_sdk_api_host"
         private const val KEY_LANGUAGE = "language"
 
         private fun android.content.SharedPreferences.languageOrDefault(): SdkDemoLanguage {

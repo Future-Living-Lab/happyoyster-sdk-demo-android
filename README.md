@@ -10,12 +10,15 @@ Gradle resolves `cn.happyoyster:opensdk:0.3.3` from Maven Central and Alibaba RT
 
 1. Confirm that your account has access to Adventure 1.5. Start the [Node.js](https://github.com/Future-Living-Lab/happyoyster-sdk-demo-node) or [Python](https://github.com/Future-Living-Lab/happyoyster-sdk-demo-python) gateway on your computer. Set `BAILIAN_API_HOST` to the bare host shown in the Bailian console. Keep the main `DASHSCOPE_API_KEY` on the server.
 2. Connect an Android device over USB with debugging enabled. If the gateway uses its default port, run `adb reverse tcp:3000 tcp:3000` on your computer to reach it from the device.
-3. Open `happyoyster-sdk-demo-android/` in Android Studio, wait for Gradle sync and click Run. In **Settings**, enter the two values below and tap **Apply configuration**. The app replaces the saved configuration only after the gateway issues a temporary API Key.
+3. Open `happyoyster-sdk-demo-android/` in Android Studio, wait for Gradle sync and click Run. In **Settings**, enter the gateway URL and SDK API Host, then tap **Apply configuration**. The app replaces the saved configuration only after the gateway issues a temporary API Key.
 
 | Setting | Value |
 | --- | --- |
 | `Gateway Base URL` | Use `http://127.0.0.1:3000/server-api` with USB forwarding. For a hosted gateway, use a URL the device can reach, such as `https://gateway.example.com/server-api`. |
 | `SDK API Host` | Use the server's `BAILIAN_API_HOST`, such as `llm-xxxxxxxx.cn-beijing.maas.aliyuncs.com`. Omit the scheme and path. |
+| `Wander SDK API Host` (optional) | Leave blank to use `SDK API Host`. If your gateway routes Wander to a separate workspace, enter that workspace’s bare API host here. Story and Acting still use `SDK API Host`. |
+
+The Node.js and Python sample gateways each use a single workspace. Leave the optional field blank for either sample. When using multiple workspaces, make sure the SDK host for each model matches the workspace your gateway uses to issue tickets and temporary API Keys.
 
 ## Verify a Wander session
 
@@ -42,16 +45,17 @@ Visible effects depend on the character and scene. During a running Wander sessi
 
 ## Connect your own gateway
 
-The [gateway client](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGatewayClient.kt) calls your server's `/server-api/*` endpoints. The app sends `X-Happy-Oyster-Mode` on World and Travel requests. The server maps each mode to one application. The [SDK session](src/main/kotlin/cn/happyoyster/opensdk/demo/sdk/DemoSdkSession.kt) uses the corresponding `SDKConfig.model`. Keep the same `/api/v2/apps/{model}/openapi/v1` route from creation through ticket exchange, entry and artifact retrieval.
+The [gateway client](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGatewayClient.kt) calls your server's `/server-api/*` endpoints. World and Travel requests include both headers below. Route requests by `X-Happy-Oyster-Model`, which matches the `SDKConfig.model` used by the [SDK session](src/main/kotlin/cn/happyoyster/opensdk/demo/sdk/DemoSdkSession.kt). `X-Happy-Oyster-Mode` keeps the app compatible with gateways that route by mode. Keep the same `/api/v2/apps/{model}/openapi/v1` route from creation through ticket exchange, entry and artifact retrieval.
 
-| Mode | Request header `X-Happy-Oyster-Mode` | Application and SDK model |
+| Mode | `X-Happy-Oyster-Mode` | `X-Happy-Oyster-Model` |
 | --- | --- | --- |
 | Wander · Adventure | `1` | `happyoyster-1.5-adventure` |
 | Story · Directing | `2` | `happyoyster-1.0-directing` |
 | Acting | `3` | `happyoyster-1.0-acting` |
 
-- The Wander creation body includes `mode=1`, `model=happyoyster-1.5-adventure` and `resolution`. World and history list queries for Wander include `model`. The gateway returns `X-Happy-Oyster-Model: happyoyster-1.5-adventure` as a **response header** so the app can verify the route.
-- `/server-api/temp-api-key` issues a temporary API Key without a mode header. The app keeps this key in memory only. It checks the key before and after requesting a ticket from `/server-api/travel-credential`. For Adventure, it refreshes the key unless the remaining lifetime exceeds the selected duration by more than 30 seconds. The app verifies the ticket belongs to the selected world before calling `startTravel`. The ticket expires in 30 minutes and is consumed on successful entry.
+- The Wander creation body includes `mode=1`, `model=happyoyster-1.5-adventure` and `resolution`. World and history list queries for Wander include `model`. The app verifies the returned `model`. If a Wander world or history entry omits it, the gateway must confirm the route in the `X-Happy-Oyster-Model` response header.
+- The app sends `X-Happy-Oyster-Model` when requesting or refreshing a temporary API Key at `POST /server-api/temp-api-key`. This endpoint does not require `X-Happy-Oyster-Mode`. The app stores keys only in memory and reuses a key only for the same model.
+- The app checks the key’s remaining lifetime before and after requesting a ticket from `/server-api/travel-credential`. For Adventure, it refreshes the key unless the remaining lifetime exceeds the selected duration by more than 30 seconds. The app verifies the ticket belongs to the selected world before calling `startTravel`. The ticket expires in 30 minutes and is consumed on successful entry.
 - Story in Simple mode supports up to six reference images and text instructions. ScriptList uses a separate first frame. Send all 45 consecutively numbered `acts` through `POST /server-api/travels/update-script` for each script update. `storyV2` supports pause, resume and rewind in four-second increments.
 - Acting requires a prompt and a first frame matching the selected `9:16` or `16:9` canvas. It supports text instructions, with pause and resume for `actingV2`. The player uses the `aspectRatio` returned by `startTravel`.
 

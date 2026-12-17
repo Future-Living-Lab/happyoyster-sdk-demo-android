@@ -36,7 +36,7 @@ internal class DemoGatewayClient(
     }
     private val baseHttpUrl = baseUrl.trimEnd('/').toHttpUrl()
 
-    suspend fun mintTempApiKey(expireSeconds: Int = 1800): TempApiKey =
+    suspend fun mintTempApiKey(mode: WorldKind, expireSeconds: Int = 1800): TempApiKey =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(
@@ -46,7 +46,7 @@ internal class DemoGatewayClient(
                         .build(),
                 )
                 .post(ByteArray(0).toRequestBody(JSON_MEDIA_TYPE))
-                .gatewayHeaders()
+                .gatewayHeaders(mode, includeLegacyMode = false)
                 .build()
             executeRoot(request) { root ->
                 json.decodeFromJsonElement(TempApiKey.serializer(), root)
@@ -195,7 +195,7 @@ internal class DemoGatewayClient(
             .get()
             .gatewayHeaders(mode)
             .build()
-        executeData(request, mode, decode)
+        executeData(request, decode)
     }
 
     private suspend inline fun <reified T : Any, R> postData(
@@ -209,14 +209,15 @@ internal class DemoGatewayClient(
             .post(json.encodeToString(body).toRequestBody(JSON_MEDIA_TYPE))
             .gatewayHeaders(mode)
             .build()
-        executeData(request, mode, decode)
+        executeData(request, decode)
     }
 
-    private fun Request.Builder.gatewayHeaders(mode: WorldKind? = null): Request.Builder {
+    private fun Request.Builder.gatewayHeaders(mode: WorldKind, includeLegacyMode: Boolean = true): Request.Builder {
         header("Accept", "application/json")
         header("Content-Type", "application/json")
         header("User-Agent", USER_AGENT)
-        if (mode != null) header("X-Happy-Oyster-Mode", mode.serverMode.toString())
+        header(MODEL_HEADER, mode.model)
+        if (includeLegacyMode) header("X-Happy-Oyster-Mode", mode.serverMode.toString())
         return this
     }
 
@@ -229,12 +230,9 @@ internal class DemoGatewayClient(
         }
     }
 
-    private suspend fun <T> executeData(request: Request, mode: WorldKind, decode: (JsonElement, String?) -> T): T {
+    private suspend fun <T> executeData(request: Request, decode: (JsonElement, String?) -> T): T {
         val (envelope, route) = readJson(request)
         if ("code" !in envelope) throw fail("Invalid gateway code")
-        if (route != null && route != mode.model) {
-            throw fail("Unexpected gateway route", errorCode = "MODEL_ROUTE_MISMATCH")
-        }
         val data = envelope["data"]?.takeUnless { it is JsonNull } ?: JsonObject(emptyMap())
         return try {
             decode(data, route)
@@ -280,6 +278,9 @@ internal class DemoGatewayClient(
             output
         } ?: obj
         if (response.statusCode !in 200..299) throw fail("HTTP ${response.statusCode}")
+        if (response.route != null && response.route != request.header(MODEL_HEADER)) {
+            throw fail("Unexpected gateway route", errorCode = "MODEL_ROUTE_MISMATCH")
+        }
         return envelope to response.route
     }
 

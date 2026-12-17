@@ -38,7 +38,7 @@ internal fun ProfileTab(
     applying: Boolean,
     canApply: Boolean,
     onConfigChange: (SdkDemoConfig) -> Unit,
-    onApplyConfiguration: (gatewayBaseUrl: String, sdkApiHost: String) -> Unit,
+    onApplyConfiguration: (gatewayBaseUrl: String, sdkApiHost: String, wanderSdkApiHost: String) -> Unit,
 ) {
     var gatewayBaseUrlDraft by remember(config.gatewayBaseUrl) {
         mutableStateOf(config.gatewayBaseUrl)
@@ -46,10 +46,14 @@ internal fun ProfileTab(
     var sdkApiHostDraft by remember(config.sdkApiHost) {
         mutableStateOf(config.sdkApiHost)
     }
+    var wanderSdkApiHostDraft by remember(config.wanderSdkApiHost) {
+        mutableStateOf(config.wanderSdkApiHost)
+    }
     val gatewayValid = gatewayBaseUrlDraft.isGatewayUrl()
     val hostValid = sdkApiHostDraft.isApiHost()
     val gatewayError = gatewayBaseUrlDraft.isNotBlank() && !gatewayValid
     val hostError = sdkApiHostDraft.isNotBlank() && !hostValid
+    val wanderHostError = wanderSdkApiHostDraft.isNotBlank() && !wanderSdkApiHostDraft.isApiHost()
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -79,27 +83,28 @@ internal fun ProfileTab(
                         Text(stringResource(hint))
                     },
                 )
-                OutlinedTextField(
+                SdkHostField(
                     value = sdkApiHostDraft,
                     onValueChange = { sdkApiHostDraft = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.sdk_api_host)) },
-                    singleLine = true,
                     enabled = !applying,
                     isError = hostError,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    supportingText = {
-                        Text(stringResource(if (hostError) R.string.sdk_host_invalid else R.string.sdk_api_host_help))
-                    },
+                )
+                SdkHostField(
+                    value = wanderSdkApiHostDraft,
+                    onValueChange = { wanderSdkApiHostDraft = it },
+                    enabled = !applying,
+                    isError = wanderHostError,
+                    wander = true,
                 )
                 DemoButton(
                     onClick = {
                         onApplyConfiguration(
                             gatewayBaseUrlDraft.trim(),
                             sdkApiHostDraft.trim(),
+                            wanderSdkApiHostDraft.trim(),
                         )
                     },
-                    enabled = canApply && gatewayValid && hostValid,
+                    enabled = canApply && gatewayValid && hostValid && !wanderHostError,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(if (applying) R.string.applying_configuration else R.string.apply_configuration))
@@ -125,4 +130,34 @@ internal fun ProfileTab(
             }
         }
     }
+}
+
+@Composable
+private fun SdkHostField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    isError: Boolean,
+    wander: Boolean = false,
+) {
+    val label = if (wander) R.string.wander_sdk_api_host else R.string.sdk_api_host
+    val hint = when {
+        isError -> R.string.sdk_host_invalid
+        wander -> R.string.wander_sdk_api_host_help
+        else -> R.string.sdk_api_host_help
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(label)) },
+        singleLine = true,
+        enabled = enabled,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Uri,
+            imeAction = if (wander) ImeAction.Done else ImeAction.Next,
+        ),
+        supportingText = { Text(stringResource(hint)) },
+    )
 }

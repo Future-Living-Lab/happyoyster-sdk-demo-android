@@ -154,6 +154,8 @@
     <string name="gateway_base_url_help">With USB port forwarding, use http://127.0.0.1:3000/server-api. Otherwise enter a URL the device can reach.</string>
     <string name="sdk_api_host">SDK API Host</string>
     <string name="sdk_api_host_help">Use a bare Bailian host such as llm-xxxx.cn-beijing.maas.aliyuncs.com</string>
+    <string name="wander_sdk_api_host">Wander SDK API Host (optional)</string>
+    <string name="wander_sdk_api_host_help">If Wander uses a separate workspace, enter its host here. Leave blank to use the host above.</string>
     <string name="apply_configuration">Apply configuration</string>
     <string name="applying_configuration">Checking gateway…</string>
     <string name="gateway_url_invalid">Enter an HTTP or HTTPS URL without credentials, query parameters or a fragment.</string>

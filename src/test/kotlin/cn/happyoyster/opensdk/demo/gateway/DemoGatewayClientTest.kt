@@ -30,15 +30,14 @@ class DemoGatewayClientTest {
         assertEquals("happyoyster-1.0-acting", "3".toWorldKindOrNull()?.model)
         assertEquals(null, "unknown".toWorldKindOrNull())
         val requests = mutableListOf<Request>()
-        val gateway = gateway(requests) { request ->
+        val gateway = gateway(requests, confirmedRoute = null) { request ->
             val data = when (request.url.pathSegments.last()) {
                 "worlds" -> if (request.method == "POST") """{"encryptedWorldId":"new","model":"${WorldKind.Wander.model}"}"""
-                    else """{"items":[{"encryptedWorldId":"new"}]}"""
+                    else """{"items":[{"encryptedWorldId":"new","model":"${WorldKind.Wander.model}"}]}"""
                 "build-status" -> """{"encryptedWorldId":"new","model":"${WorldKind.Wander.model}","resolution":"720p","width":1280,"height":720}"""
                 "detail" -> """{"encryptedWorldId":"new","model":"${WorldKind.Wander.model}"}"""
                 "travel-credential" -> """{"encryptedWorldId":"new","ticket":"example"}"""
                 "travels" -> """{"items":[{"encryptedTravelId":"t","model":"${WorldKind.Wander.model}"}]}"""
-                "temp-api-key" -> return@gateway """{"token":"example","expires_at":1234}"""
                 else -> "{}"
             }
             """{"code":0,"data":$data}"""
@@ -72,11 +71,48 @@ class DemoGatewayClientTest {
             requests.mapNotNull { it.url.queryParameter("model") })
         for (req in requests) {
             assertEquals("1", req.header("X-Happy-Oyster-Mode"))
-            assertEquals(null, req.header("X-Happy-Oyster-Model"))
+            assertEquals(listOf(WorldKind.Wander.model), req.headers("X-Happy-Oyster-Model"))
             assertEquals(null, req.url.queryParameter("userAgent"))
         }
-        gateway.mintTempApiKey()
-        assertEquals(null, requests.last().header("X-Happy-Oyster-Model"))
+    }
+
+    @Test fun temporaryKeysAndTicketsFollowTheSelectedModelAcrossSwitches() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val gateway = gateway(requests, confirmedRoute = null) { request ->
+            when (request.url.pathSegments.last()) {
+                "temp-api-key" -> """{"token":"example","expires_at":1234}"""
+                "travel-credential" -> """{"code":0,"data":{"encryptedWorldId":"w","ticket":"example"}}"""
+                else -> error("Unexpected gateway path")
+            }
+        }
+        for (mode in WorldKind.entries + WorldKind.Wander) {
+            gateway.mintTempApiKey(mode)
+            val token = requests.last()
+            assertEquals(listOf(mode.model), token.headers("X-Happy-Oyster-Model"))
+            assertEquals(null, token.header("X-Happy-Oyster-Mode"))
+            assertEquals("1800", token.url.queryParameter("expire_in_seconds"))
+            gateway.getTravelCredential("w", mode)
+            val ticket = requests.last()
+            assertEquals(listOf(mode.model), ticket.headers("X-Happy-Oyster-Model"))
+            assertEquals(mode.serverMode.toString(), ticket.header("X-Happy-Oyster-Mode"))
+        }
+    }
+
+    @Test fun temporaryKeyCannotComeFromAConflictingApplication() = runBlocking {
+        val gateway = gateway(mutableListOf(), confirmedRoute = WorldKind.Story.model) {
+            """{"token":"example","expires_at":1234}"""
+        }
+        expectFailure("MODEL_ROUTE_MISMATCH") { gateway.mintTempApiKey(WorldKind.Wander) }
+    }
+
+    @Test fun scriptUpdatesUseTheStoryModelAndMode() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val gateway = gateway(requests) { """{"code":0,"data":{"accepted":true}}""" }
+        val script = ScriptListPayload(acts = (1..45).map { ScriptAct(it, "Scene $it") })
+        gateway.updateScript("t", script, WorldKind.Story)
+        val request = requests.single()
+        assertEquals(WorldKind.Story.model, request.header("X-Happy-Oyster-Model"))
+        assertEquals("2", request.header("X-Happy-Oyster-Mode"))
     }
 
     @Test fun mismatchedAdventureResponseCannotEnterTheCurrentList() = runBlocking {
@@ -128,6 +164,8 @@ class DemoGatewayClientTest {
         assertEquals(listOf("wander", "story", "acting"), WorldKind.entries.map { gateway.listWorlds(it, 1, 20).items.single().mode })
         assertEquals(listOf("wander", "story", "acting"), WorldKind.entries.map { gateway.listTravels(it, 1, 20).items.single().mode })
         assertEquals(listOf("1", "2", "3", "1", "2", "3"), requests.map { it.header("X-Happy-Oyster-Mode") })
+        val models = WorldKind.entries.map { it.model }
+        assertEquals(models + models, requests.map { it.header("X-Happy-Oyster-Model") })
         assertEquals(listOf(WorldKind.Wander.model, null, null, WorldKind.Wander.model, null, null),
             requests.map { it.url.queryParameter("model") })
         assertEquals(listOf("1", "2", "3"), requests.take(3).map { it.url.queryParameter("mode") })
@@ -272,13 +310,13 @@ class DemoGatewayClientTest {
 
     @Test fun keyAndWorldRequestsPreserveErrorsAcrossTransportStatuses() = runBlocking {
         val local = gateway(mutableListOf()) { """{"output":{"code":"UPSTREAM_ERROR","data":{}}}""" }
-        expectFailure("UPSTREAM_ERROR") { local.mintTempApiKey() }
+        expectFailure("UPSTREAM_ERROR") { local.mintTempApiKey(WorldKind.Wander) }
         val denied = gateway(mutableListOf(), status = 401) { """{"code":"InvalidApiKey","message":"expired"}""" }
-        expectFailure("InvalidApiKey") { denied.mintTempApiKey() }
+        expectFailure("InvalidApiKey") { denied.mintTempApiKey(WorldKind.Wander) }
         expectFailure("InvalidApiKey") { denied.getWorldDetail("w", WorldKind.Wander) }
         val badStatus = gateway(mutableListOf(), status = 502) { """{"token":"example","expires_at":100}""" }
         try {
-            badStatus.mintTempApiKey()
+            badStatus.mintTempApiKey(WorldKind.Wander)
             fail("An HTTP error cannot issue a key")
         } catch (error: DemoGatewayException) {
             assertEquals("HTTP 502", error.message)
@@ -326,7 +364,7 @@ class DemoGatewayClientTest {
             requests += request
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
                 .apply {
-                    if (request.header("X-Happy-Oyster-Mode") == "1" && confirmedRoute != null) {
+                    if (request.header("X-Happy-Oyster-Model") == WorldKind.Wander.model && confirmedRoute != null) {
                         header("X-Happy-Oyster-Model", confirmedRoute)
                     }
                 }

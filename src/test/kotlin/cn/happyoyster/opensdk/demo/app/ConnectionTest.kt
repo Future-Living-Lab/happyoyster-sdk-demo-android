@@ -2,6 +2,8 @@ package cn.happyoyster.opensdk.demo.app
 
 import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.StartTravelData
+import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
+import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import cn.happyoyster.opensdk.demo.config.isApiHost
 import cn.happyoyster.opensdk.demo.config.isGatewayUrl
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
@@ -9,6 +11,7 @@ import cn.happyoyster.opensdk.demo.gateway.TempApiKey
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +34,16 @@ class ConnectionTest {
             "example.org", "https://", "https://example.org:65536", "https://user:key@example.org",
             "https://example.org/path?foo=1", "https://example.org/#foo", "https://example.org/a b",
         ).forEach { assertFalse(it, it.isGatewayUrl()) }
+    }
+
+    @Test fun optionalWanderHostOnlyAppliesToWander() {
+        val shared = SdkDemoConfig("https://gateway.example.org", "common.example.org", SdkDemoLanguage.English)
+        for (kind in WorldKind.entries) assertEquals(shared.sdkApiHost, shared.sdkApiHostFor(kind))
+        val split = shared.copy(wanderSdkApiHost = "wander.example.org")
+        assertEquals("wander.example.org", split.sdkApiHostFor(WorldKind.Wander))
+        assertEquals(shared.sdkApiHost, split.sdkApiHostFor(WorldKind.Story))
+        assertEquals(shared.sdkApiHost, split.sdkApiHostFor(WorldKind.Acting))
+        assertEquals(shared.sdkApiHost, split.copy(wanderSdkApiHost = "").sdkApiHostFor(WorldKind.Wander))
     }
 
     @Test fun apiHostIsABareDomainLikeTheGatewayConfiguration() {
@@ -58,6 +71,26 @@ class ConnectionTest {
         assertTrue(cached.isFresh(nowSec = 100, travelSeconds = longestSeconds))
         assertFalse(cached.isFresh(nowSec = 135, travelSeconds = longestSeconds))
         assertFalse(TempApiKey(" ", 731).isFresh(nowSec = 100, travelSeconds = longestSeconds))
+    }
+
+    @Test fun switchingModelsNeverReusesAnotherWorkspaceKey() {
+        val keys = TravelKeyCache()
+        val now = System.currentTimeMillis() / 1000L
+        val wander = TempApiKey("wander", now + 300)
+        keys[WorldKind.Wander] = wander
+        assertNull(keys.fresh(WorldKind.Story, 0))
+        keys[WorldKind.Story] = TempApiKey("story", now + 300)
+        assertNull(keys.fresh(WorldKind.Acting, 0))
+        keys[WorldKind.Acting] = TempApiKey("acting", now + 300)
+        assertEquals(wander, keys.fresh(WorldKind.Wander, 60))
+        assertNull(keys.fresh(WorldKind.Wander, 600))
+        val renewed = TempApiKey("renewed", now + 1800)
+        keys[WorldKind.Wander] = renewed
+        assertEquals(renewed, keys.fresh(WorldKind.Wander, 600))
+        assertEquals("story", keys.fresh(WorldKind.Story, 0)?.token)
+        assertEquals("acting", keys.fresh(WorldKind.Acting, 0)?.token)
+        keys.clear()
+        WorldKind.entries.forEach { assertNull(keys.fresh(it, 0)) }
     }
 
     @Test fun entryRequiresBothTheSelectedWorldAndExpectedModel() {

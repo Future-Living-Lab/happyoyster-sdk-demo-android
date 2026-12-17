@@ -10,12 +10,15 @@ Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.3`，从 `settings.g
 
 1. 确认账号已开通 Adventure 1.5。在电脑上按 [Node.js](https://github.com/Future-Living-Lab/happyoyster-sdk-demo-node) 或 [Python](https://github.com/Future-Living-Lab/happyoyster-sdk-demo-python) 示例启动配套网关。将百炼控制台的裸域名设为 `BAILIAN_API_HOST`，主密钥 `DASHSCOPE_API_KEY` 只保存在服务端。
 2. 用 USB 连接已开启调试的 Android 真机。若网关使用默认端口，在电脑上运行 `adb reverse tcp:3000 tcp:3000`，让手机通过 USB 访问本机网关。
-3. 用 Android Studio 打开 `happyoyster-sdk-demo-android/`，等待 Gradle 同步完成后点击 Run。在「设置」页填写下表中的两项，点击「应用配置」。网关成功签发临时 API Key 后，App 才会替换已保存的配置。
+3. 用 Android Studio 打开 `happyoyster-sdk-demo-android/`，等待 Gradle 同步完成后点击 Run。在「设置」页填写网关地址和 SDK API Host，点击「应用配置」。网关成功签发临时 API Key 后，App 才会替换已保存的配置。
 
 | 设置项 | 填写内容 |
 | --- | --- |
 | `Gateway Base URL` | 通过上述 USB 连接时填 `http://127.0.0.1:3000/server-api`。已有网关填设备可访问的地址，如 `https://gateway.example.com/server-api`。 |
 | `SDK API Host` | 与服务端 `BAILIAN_API_HOST` 一致，例如 `llm-xxxxxxxx.cn-beijing.maas.aliyuncs.com`。仅填写域名，省略协议和路径。 |
+| `漫游 SDK API Host`（选填） | 留空时沿用 `SDK API Host`。如果网关为漫游使用独立工作空间，请在此填写该空间的 API 域名。故事和表演仍使用 `SDK API Host`。 |
+
+Node.js 和 Python 示例网关均使用单一工作空间，接入示例时请将此项留空。使用多个工作空间时，每个模型的 SDK 域名必须与网关为该模型签发 ticket 和临时 API Key 的工作空间一致。
 
 ## 验证一次漫游
 
@@ -42,16 +45,17 @@ Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.3`，从 `settings.g
 
 ## 接入自己的网关
 
-[网关客户端](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGatewayClient.kt) 调用三方服务端的 `/server-api/*`。App 对 World 和 Travel 请求发送 `X-Happy-Oyster-Mode`，服务端按模式选择唯一应用。[SDK 会话](src/main/kotlin/cn/happyoyster/opensdk/demo/sdk/DemoSdkSession.kt) 使用相同的 `SDKConfig.model`，从创建、换票、入场到查询产物始终使用同一条 `/api/v2/apps/{model}/openapi/v1` 路由。
+[网关客户端](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGatewayClient.kt) 调用三方服务端的 `/server-api/*`。World 和 Travel 请求携带下表中的两个请求头。网关按 `X-Happy-Oyster-Model` 选择应用，该值与 [SDK 会话](src/main/kotlin/cn/happyoyster/opensdk/demo/sdk/DemoSdkSession.kt) 中的 `SDKConfig.model` 一致。`X-Happy-Oyster-Mode` 用于兼容按模式分流的网关。从创建、换票、入场到查询产物，请始终使用同一条 `/api/v2/apps/{model}/openapi/v1` 路由。
 
-| 模式 | 请求头 `X-Happy-Oyster-Mode` | 应用名与 SDK 模型 |
+| 模式 | `X-Happy-Oyster-Mode` | `X-Happy-Oyster-Model` |
 | --- | --- | --- |
 | 漫游 · Adventure | `1` | `happyoyster-1.5-adventure` |
 | 故事 · Directing | `2` | `happyoyster-1.0-directing` |
 | 表演 · Acting | `3` | `happyoyster-1.0-acting` |
 
-- 创建漫游世界时，请求体显式传入 `mode=1`、`model=happyoyster-1.5-adventure` 和 `resolution`。查询漫游世界和历史列表时，查询参数带有 `model`。网关在**响应头**中返回 `X-Happy-Oyster-Model: happyoyster-1.5-adventure`，供 App 核对路由。
-- `/server-api/temp-api-key` 签发临时 API Key，无需模式头。App 仅在内存中保留临时密钥。通过 `/server-api/travel-credential` 取票前后都会校验有效期，漫游要求剩余时间超过所选时长加 30 秒，不足时自动刷新。确认 ticket 属于所选世界后调用 `startTravel`。ticket 有效期 30 分钟，成功入场后核销。
+- 创建漫游世界时，请求体显式传入 `mode=1`、`model=happyoyster-1.5-adventure` 和 `resolution`。查询漫游世界和历史列表时，查询参数带有 `model`。App 会核对返回的 `model`。如果漫游世界或历史记录缺少该字段，网关需通过 `X-Happy-Oyster-Model` 响应头确认实际路由。
+- App 通过 `POST /server-api/temp-api-key` 申请或刷新临时 API Key 时携带 `X-Happy-Oyster-Model`，该接口无需 `X-Happy-Oyster-Mode`。临时密钥仅保存在内存中，只能在同一模型下复用。
+- App 通过 `/server-api/travel-credential` 取票前后都会校验临时密钥的有效期。漫游要求剩余时间超过所选时长加 30 秒，不足时自动刷新。确认 ticket 属于所选世界后调用 `startTravel`。ticket 有效期 30 分钟，成功入场后核销。
 - 故事简单模式支持最多 6 张参考图和文本指令。剧本模式（ScriptList）使用独立首帧图，更新时通过服务端 `POST /server-api/travels/update-script` 提交 45 个连续编号的 `acts`。`storyV2` 支持暂停、恢复及按 4 秒的整数倍回溯。
 - 表演需要提示词和匹配 `9:16` 或 `16:9` 画幅的首帧图，支持文本指令。`actingV2` 支持暂停和恢复。播放器按 `startTravel` 返回的 `aspectRatio` 布局。
 

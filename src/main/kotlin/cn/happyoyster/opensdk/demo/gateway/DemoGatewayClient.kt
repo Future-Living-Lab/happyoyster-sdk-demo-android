@@ -2,21 +2,27 @@ package cn.happyoyster.opensdk.demo.gateway
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 internal class DemoGatewayClient(
     baseUrl: String,
@@ -103,20 +109,29 @@ internal class DemoGatewayClient(
             mode,
             "encryptedWorldId" to encryptedWorldId,
         ) { data, route ->
-            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route)
+            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route, encryptedWorldId)
         }
 
     suspend fun getWorldDetail(encryptedWorldId: String, mode: WorldKind): DemoWorld =
         getData("worlds/detail", mode, "encryptedWorldId" to encryptedWorldId) { data, route ->
-            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route)
+            json.decodeFromJsonElement(DemoWorld.serializer(), data).forRoute(mode, route, encryptedWorldId)
         }
 
-    private fun DemoWorld.forRoute(kind: WorldKind, route: String?): DemoWorld = copy(
-        mode = kind.worldMode,
-        model = routedModel(kind, model, route),
-    )
+    private fun DemoWorld.forRoute(kind: WorldKind, route: String?, expectedId: String? = null): DemoWorld {
+        checkWorldId(encryptedWorldId, expectedId)
+        return copy(mode = kind.worldMode, model = routedModel(kind, mode, model, route))
+    }
 
-    private fun routedModel(kind: WorldKind, reported: String?, route: String?): String? {
+    private fun checkWorldId(actual: String, expected: String?) {
+        if (actual.isBlank() || (expected != null && actual != expected)) {
+            throw fail("Unexpected world ID", errorCode = "WORLD_ID_MISMATCH")
+        }
+    }
+
+    private fun routedModel(kind: WorldKind, mode: String?, reported: String?, route: String?): String? {
+        if (mode != null && mode != "unknown" && mode.toWorldKindOrNull() != kind) {
+            throw fail("Unexpected gateway mode", errorCode = "MODE_MISMATCH")
+        }
         if (kind != WorldKind.Wander) return reported
         val model = reported?.takeIf(String::isNotBlank) ?: route
         if (model != kind.model) {
@@ -127,7 +142,12 @@ internal class DemoGatewayClient(
 
     suspend fun getTravelCredential(encryptedWorldId: String, mode: WorldKind): TravelCredential =
         postData("travel-credential", WorldIdRequest(encryptedWorldId), mode) { data, _ ->
-            json.decodeFromJsonElement(TravelCredential.serializer(), data)
+            json.decodeFromJsonElement(TravelCredential.serializer(), data).also {
+                checkWorldId(it.encryptedWorldId, encryptedWorldId)
+                if (it.ticket.isBlank() || (it.expiresIn != null && it.expiresIn <= 0)) {
+                    throw fail("Invalid travel ticket", errorCode = "INVALID_TRAVEL_TICKET")
+                }
+            }
         }
 
     suspend fun listTravels(mode: WorldKind, page: Int, pageSize: Int): DemoPage<DemoTravel> {
@@ -136,7 +156,7 @@ internal class DemoGatewayClient(
         ) { data, route ->
             val result = json.decodeFromJsonElement(TravelsPage.serializer(), data)
             DemoPage(
-                result.items.map { it.copy(mode = mode.worldMode, model = routedModel(mode, it.model, route)) },
+                result.items.map { it.copy(mode = mode.worldMode, model = routedModel(mode, it.mode, it.model, route)) },
                 hasNextPage(result.pagination, result.items.size, pageSize),
             )
         }
@@ -200,9 +220,8 @@ internal class DemoGatewayClient(
         return this
     }
 
-    private fun <T> executeRoot(request: Request, decode: (JsonElement) -> T): T {
+    private suspend fun <T> executeRoot(request: Request, decode: (JsonElement) -> T): T {
         val (root, _) = readJson(request)
-        failIfLocalError(root)
         return try {
             decode(root)
         } catch (error: SerializationException) {
@@ -210,32 +229,13 @@ internal class DemoGatewayClient(
         }
     }
 
-    private fun <T> executeData(request: Request, mode: WorldKind, decode: (JsonElement, String?) -> T): T {
-        val (root, route) = readJson(request)
-        failIfLocalError(root)
-        val envelopeRoot = (root as? JsonObject)?.get("output") ?: root
-        val envelope = try {
-            json.decodeFromJsonElement(ApiEnvelope.serializer(), envelopeRoot)
-        } catch (error: SerializationException) {
-            throw fail("Invalid gateway envelope", cause = error)
-        }
-        val rawCode = (envelope.code as? JsonPrimitive)?.content
-            ?: throw fail("Invalid gateway code")
-        val code = rawCode.toIntOrNull()
-            ?: throw fail(
-                "Gateway business error $rawCode: ${envelope.message.orEmpty()}",
-                errorCode = rawCode,
-            )
-        if (code != 0) {
-            throw fail(
-                rawMessage = "Gateway business error $code: ${envelope.message.orEmpty()}",
-                code = code,
-            )
-        }
+    private suspend fun <T> executeData(request: Request, mode: WorldKind, decode: (JsonElement, String?) -> T): T {
+        val (envelope, route) = readJson(request)
+        if ("code" !in envelope) throw fail("Invalid gateway code")
         if (route != null && route != mode.model) {
             throw fail("Unexpected gateway route", errorCode = "MODEL_ROUTE_MISMATCH")
         }
-        val data = envelope.data ?: JsonObject(emptyMap())
+        val data = envelope["data"]?.takeUnless { it is JsonNull } ?: JsonObject(emptyMap())
         return try {
             decode(data, route)
         } catch (error: SerializationException) {
@@ -243,34 +243,58 @@ internal class DemoGatewayClient(
         }
     }
 
-    private fun readJson(request: Request): Pair<JsonElement, String?> {
-        val response = try {
-            client.newCall(request).execute().use { result ->
-                HttpResponse(result.code, result.isSuccessful, result.body?.string().orEmpty(), result.header(MODEL_HEADER))
+    // Cancelling a page load or replacing the gateway should also release its network call.
+    private suspend fun fetch(request: Request): HttpResponse = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(fail("Network error", cause = e))
             }
-        } catch (error: IOException) {
-            throw fail("Network error", cause = error)
-        }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use { HttpResponse(it.code, it.body?.string().orEmpty(), it.header(MODEL_HEADER)) }
+                    continuation.resume(result)
+                } catch (e: IOException) {
+                    onFailure(call, e)
+                }
+            }
+        })
+    }
+
+    private suspend fun readJson(request: Request): Pair<JsonObject, String?> {
+        val response = fetch(request)
         val root = try {
             json.parseToJsonElement(response.body)
         } catch (error: SerializationException) {
+            if (response.statusCode !in 200..299) throw fail("HTTP ${response.statusCode}")
             throw fail("Invalid JSON response (HTTP ${response.statusCode})", cause = error)
         }
-        if (!response.isSuccessful) {
-            throw fail("HTTP ${response.statusCode}")
-        }
-        return root to response.route
+        // The key endpoint returns a bare token on success but the same error envelopes as World requests.
+        val obj = root as? JsonObject ?: throw fail("Invalid gateway envelope")
+        checkGatewayResult(obj)
+        val envelope = obj["output"]?.let {
+            val output = it as? JsonObject ?: throw fail("Invalid gateway envelope")
+            checkGatewayResult(output)
+            output
+        } ?: obj
+        if (response.statusCode !in 200..299) throw fail("HTTP ${response.statusCode}")
+        return envelope to response.route
     }
 
-    private fun failIfLocalError(root: JsonElement) {
-        val obj = root as? JsonObject ?: return
-        val success = (obj["success"] as? JsonPrimitive)?.content
-        if (success == "false") {
-            throw fail(
-                rawMessage = "${obj.string("errorCode").orEmpty()}: ${obj.string("message").orEmpty()}",
-                errorCode = obj.string("errorCode"),
-            )
-        }
+    private fun checkGatewayResult(obj: JsonObject) {
+        val failed = obj.string("success") == "false"
+        if (!failed && "code" !in obj) return
+        val raw = (if (failed) obj.string("errorCode") else null) ?: obj.string("code")
+        if (raw == null || !raw.matches(ERROR_CODE)) throw fail("Invalid gateway code")
+        val numeric = raw.toIntOrNull()
+        if (!failed && numeric == 0) return
+        throw fail(
+            "Gateway business error $raw: ${obj.string("message").orEmpty()}",
+            code = numeric,
+            errorCode = raw.takeIf { numeric == null },
+        )
     }
 
     private fun fail(
@@ -285,15 +309,17 @@ internal class DemoGatewayClient(
     private companion object {
         private const val MODEL_HEADER = "X-Happy-Oyster-Model"
         private const val USER_AGENT = "happy-oyster-sdk-demo/android/1.0"
+        private val ERROR_CODE = Regex("[A-Za-z0-9_.-]{1,128}")
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val DEFAULT_CLIENT = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .callTimeout(45, TimeUnit.SECONDS)
             .build()
 
         private fun JsonObject.string(name: String): String? =
-            (get(name) as? JsonPrimitive)?.content
+            (get(name) as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
     }
 }
 
@@ -304,16 +330,8 @@ internal class DemoGatewayException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
-@Serializable
-private data class ApiEnvelope(
-    val code: JsonElement? = null,
-    val message: String? = null,
-    val data: JsonElement? = null,
-)
-
 private data class HttpResponse(
     val statusCode: Int,
-    val isSuccessful: Boolean,
     val body: String,
     val route: String?,
 )

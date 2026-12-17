@@ -21,7 +21,7 @@ Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.2`，从 `settings.g
 
 1. 在**创建**页选择「漫游」，确认显示 Adventure 1.5。填写提示词，选择第一或第三人称视角、`480p` 或 `720p`，提供一张横屏首帧图，点击「创建世界」。分辨率随世界保存，入场时沿用。
 2. 在**游玩**页待世界就绪后填入 `125` 秒，点击「进入世界」。核对本局模型 `happyoyster-1.5-adventure`、获准时长和视频首帧。可填 **60 至 600 的整数秒**，留空默认 60 秒。可用 59 和 601 检查越界提示。
-3. 进入**运行中**状态后，同时前进、转动镜头并挥手，逐个松开按键。发送「让天空变成晚霞」，查看受理提示，再观察画面变化。需要排查时可展开默认收起的 SDK 调用日志。
+3. 进入**运行中**状态后，在画面下方查看 SDK 调用日志。收起日志可为操作区留出更多空间。向下滚动操作区，依次试用移动、镜头和互动按键。在下方输入框发送「让天空变成晚霞」，查看受理提示和画面变化。
 4. 结束体验后，在**历史**页查看本局记录，录像生成后可播放或下载。
 
 「游玩」和「历史」默认筛选漫游。创建成功后，「游玩」会自动筛选新世界所属的模式，并按最新优先排序。入场时请等待连接完成。删除世界需要再次确认。
@@ -51,11 +51,11 @@ Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.2`，从 `settings.g
 | 表演 · Acting | `3` | `happyoyster-1.0-acting` |
 
 - 创建漫游世界时，请求体显式传入 `mode=1`、`model=happyoyster-1.5-adventure` 和 `resolution`。查询漫游世界和历史列表时，查询参数带有 `model`。网关在**响应头**中返回 `X-Happy-Oyster-Model: happyoyster-1.5-adventure`，供 App 核对路由。
-- `/server-api/temp-api-key` 签发临时 API Key，无需模式头。App 仅在内存中保留临时密钥，在入场前按需刷新，通过 `/server-api/travel-credential` 换取一次性 ticket，再调用 `startTravel`。ticket 有效期 30 分钟，成功入场后核销。
+- `/server-api/temp-api-key` 签发临时 API Key，无需模式头。App 仅在内存中保留临时密钥。通过 `/server-api/travel-credential` 取票前后都会校验有效期，漫游要求剩余时间超过所选时长加 30 秒，不足时自动刷新。确认 ticket 属于所选世界后调用 `startTravel`。ticket 有效期 30 分钟，成功入场后核销。
 - 故事简单模式支持最多 6 张参考图和文本指令。剧本模式（ScriptList）使用独立首帧图，更新时通过服务端 `POST /server-api/travels/update-script` 提交 45 个连续编号的 `acts`。`storyV2` 支持暂停、恢复及按 4 秒的整数倍回溯。
 - 表演需要提示词和匹配 `9:16` 或 `16:9` 画幅的首帧图，支持文本指令。`actingV2` 支持暂停和恢复。播放器按 `startTravel` 返回的 `aspectRatio` 布局。
 
-配套网关和明文 HTTP 仅用于调试。正式应用请使用 HTTPS，并为自有服务端配置身份认证、授权和限流。
+Debug 构建允许使用本地 HTTP 网关。Release 构建只接受 HTTPS 网关，并关闭 Demo 的系统调试日志。网关请直接填写最终地址，客户端不跟随重定向。正式应用请为自有服务端配置身份认证、授权和限流。
 
 ## 命令行构建
 

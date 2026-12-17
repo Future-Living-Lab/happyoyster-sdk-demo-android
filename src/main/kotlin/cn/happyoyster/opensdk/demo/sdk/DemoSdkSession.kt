@@ -13,6 +13,7 @@ import cn.happyoyster.opensdk.SDKError
 import cn.happyoyster.opensdk.SendInstructData
 import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.TravelStateData
+import cn.happyoyster.opensdk.demo.BuildConfig
 
 private const val TRAVEL_BUSY_ERROR_CODE = 103004
 
@@ -28,8 +29,8 @@ internal class DemoSdkSession(
             SDKConfig(
                 apiHost = sdkApiHost,
                 model = model,
-                logLevel = LogLevel.DEBUG,
-                logcatEnabled = true,
+                logLevel = if (BuildConfig.DEBUG) LogLevel.DEBUG else LogLevel.INFO,
+                logcatEnabled = BuildConfig.DEBUG,
             ),
         )
         HappyOyster.updateToken(token)

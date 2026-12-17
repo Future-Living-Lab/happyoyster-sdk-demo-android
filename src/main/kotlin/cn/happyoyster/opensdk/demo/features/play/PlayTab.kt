@@ -48,6 +48,7 @@ import cn.happyoyster.opensdk.demo.app.PendingWorldAction
 import cn.happyoyster.opensdk.demo.app.SdkDemoLog
 import cn.happyoyster.opensdk.demo.app.SdkDemoLogKind
 import cn.happyoyster.opensdk.demo.app.DemoPageStatus
+import cn.happyoyster.opensdk.demo.app.sdkDemoLogString
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
@@ -93,7 +94,7 @@ internal fun PlayTab(
     onRefresh: () -> Unit,
     onStart: (DemoWorld, Int?) -> Unit,
     onDelete: (DemoWorld) -> Unit,
-    onLoadCover: (DemoWorld) -> Unit,
+    onLoadCover: suspend (DemoWorld) -> Unit,
 ) {
     val displayedRecords = remember(worlds, modeFilter, timeOrder) {
         worlds.filterAndSortDemoRecords(
@@ -129,14 +130,6 @@ internal fun PlayTab(
     }
     val visibleWorldIds by remember {
         derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
-    }
-    val visibleMissingCoverIds by remember(worldsById) {
-        derivedStateOf {
-            visibleWorldIds
-                .filter { id -> worldsById[id]?.imageUrl.isNullOrBlank() }
-                .take(MaxConcurrentCoverLoads)
-                .toSet()
-        }
     }
     val visibleUnloadedImageIds by remember(worldsById) {
         derivedStateOf {
@@ -190,7 +183,8 @@ internal fun PlayTab(
                         language = language,
                         coverRefreshKey = coverRefreshKey,
                         loadingCover = world.encryptedWorldId in loadingCoverWorldIds,
-                        shouldLoadCover = world.encryptedWorldId in visibleMissingCoverIds,
+                        // The request semaphore limits concurrency. Missing images must not block later rows.
+                        shouldLoadCover = world.encryptedWorldId in visibleWorldIds,
                         shouldLoadImage = loadedCoverIds[world.encryptedWorldId] == true ||
                             world.encryptedWorldId in visibleUnloadedImageIds,
                         onImageLoaded = { loadedCoverIds[world.encryptedWorldId] = true },
@@ -238,7 +232,7 @@ private fun WorldCard(
     onImageLoaded: () -> Unit,
     onStart: (Int?) -> Unit,
     onDelete: () -> Unit,
-    onLoadCover: () -> Unit,
+    onLoadCover: suspend () -> Unit,
 ) {
     val imageUrl = world.imageUrl
     val context = LocalContext.current
@@ -297,7 +291,7 @@ private fun WorldCard(
                                     SdkDemoLog.add(
                                         SdkDemoLogKind.ERROR,
                                         "cover image load",
-                                        "world=${world.encryptedWorldId}, ${result.throwable.message}",
+                                        "world=${world.encryptedWorldId}, ${result.throwable.sdkDemoLogString()}",
                                     )
                                 },
                             )

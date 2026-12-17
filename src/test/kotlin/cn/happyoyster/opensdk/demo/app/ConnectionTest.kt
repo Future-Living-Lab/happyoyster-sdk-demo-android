@@ -4,15 +4,28 @@ import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.demo.config.isApiHost
 import cn.happyoyster.opensdk.demo.config.isGatewayUrl
+import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import cn.happyoyster.opensdk.demo.gateway.TempApiKey
 import cn.happyoyster.opensdk.demo.gateway.WorldKind
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionTest {
+    @Test fun diagnosticLogsOmitExceptionMessagesAndKeepGatewayCodes() {
+        val detail = "Image request failed for https://example.org/cover?signature=example"
+        assertEquals("IllegalStateException", IllegalStateException(detail).sdkDemoLogString())
+        val error = DemoGatewayException(detail, errorCode = "TEMP_KEY_TOO_SHORT")
+        assertEquals("GatewayError(code=null, errorCode=TEMP_KEY_TOO_SHORT)", error.sdkDemoLogString())
+    }
+
     @Test fun gatewayAcceptsADeploymentPrefixButRejectsCredentialsAndExtraParameters() {
-        assertTrue(" http://127.0.0.1:3000/server-api ".isGatewayUrl())
+        val local = " http://127.0.0.1:3000/server-api "
+        assertTrue(local.isGatewayUrl(allowHttp = true))
+        assertFalse(local.isGatewayUrl(allowHttp = false))
+        assertFalse("HTTP://example.org/server-api".isGatewayUrl(allowHttp = false))
         assertTrue("https://gateway.example.org/demo/server-api/".isGatewayUrl())
         listOf(
             "example.org", "https://", "https://example.org:65536", "https://user:key@example.org",
@@ -30,6 +43,34 @@ class ConnectionTest {
         assertFalse(TempApiKey("", 200).isFresh(nowSec = 100))
         assertFalse(TempApiKey("example", 130).isFresh(nowSec = 100))
         assertTrue(TempApiKey("example", 131).isFresh(nowSec = 100))
+    }
+
+    @Test fun adventureKeysCoverTheRequestedDurationAndExit() {
+        val defaultSeconds = WorldKind.Wander.tokenCoverageSeconds(null)
+        val longestSeconds = WorldKind.Wander.tokenCoverageSeconds(600)
+        assertEquals(60, defaultSeconds)
+        assertEquals(600, longestSeconds)
+        assertEquals(0, WorldKind.Story.tokenCoverageSeconds(null))
+        assertEquals(0, WorldKind.Acting.tokenCoverageSeconds(null))
+        assertFalse(TempApiKey("example", 190).isFresh(nowSec = 100, travelSeconds = defaultSeconds))
+        assertFalse(TempApiKey("example", 730).isFresh(nowSec = 100, travelSeconds = longestSeconds))
+        val cached = TempApiKey("example", 731)
+        assertTrue(cached.isFresh(nowSec = 100, travelSeconds = longestSeconds))
+        assertFalse(cached.isFresh(nowSec = 135, travelSeconds = longestSeconds))
+        assertFalse(TempApiKey(" ", 731).isFresh(nowSec = 100, travelSeconds = longestSeconds))
+    }
+
+    @Test fun entryRequiresBothTheSelectedWorldAndExpectedModel() {
+        val data = StartTravelData("t", "w", ModeValue.Adventure, model = WorldKind.Wander.model)
+        data.validateEntry("w", WorldKind.Wander)
+        val wrongWorld = assertThrows(DemoGatewayException::class.java) {
+            data.validateEntry("other", WorldKind.Wander)
+        }
+        assertEquals("WORLD_ID_MISMATCH", wrongWorld.errorCode)
+        val wrongModel = assertThrows(DemoGatewayException::class.java) {
+            data.copy(model = "unexpected").validateEntry("w", WorldKind.Wander)
+        }
+        assertEquals("MODEL_ROUTE_MISMATCH", wrongModel.errorCode)
     }
 
     @Test fun onlyConfirmedAdventureSessionsCanEnterWander() {

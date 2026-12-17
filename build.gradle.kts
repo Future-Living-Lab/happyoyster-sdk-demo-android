@@ -36,8 +36,19 @@ android {
         }
     }
 
+    // The in-app language switch needs both translations on every device.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     buildTypes {
+        debug {
+            manifestPlaceholders["allowCleartext"] = "true"
+        }
         release {
+            manifestPlaceholders["allowCleartext"] = "false"
             isMinifyEnabled = false
         }
     }
@@ -50,6 +61,7 @@ android {
         jvmTarget = "11"
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 }

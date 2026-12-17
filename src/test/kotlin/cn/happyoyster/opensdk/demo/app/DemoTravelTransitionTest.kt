@@ -1,11 +1,37 @@
 package cn.happyoyster.opensdk.demo.app
 
+import cn.happyoyster.opensdk.EndTravelData
 import cn.happyoyster.opensdk.TravelStatusValue
 import cn.happyoyster.opensdk.demo.app.DemoTravelTransition.Operation
+import cn.happyoyster.opensdk.demo.gateway.DemoTravel
 import org.junit.Assert.*
 import org.junit.Test
 
 class DemoTravelTransitionTest {
+    @Test fun completedSessionWaitsForTheRecordingDuration() {
+        val pending = EndTravelData("t", TravelStatusValue.Completed, "", 0)
+        assertTrue(pending.durationPending)
+        assertEquals("status=completed, duration=pending", pending.sdkDemoLogString())
+        val ready = pending.copy(durationSec = 56)
+        assertFalse(ready.durationPending)
+        assertEquals("status=completed, duration=56s", ready.sdkDemoLogString())
+    }
+
+    @Test fun failedSessionDoesNotAnnounceSuccessfulCompletion() {
+        val failed = EndTravelData("t", TravelStatusValue.Failed, "", 0)
+        assertFalse(failed.durationPending)
+        assertEquals("status=failed", failed.sdkDemoLogString())
+    }
+
+    @Test fun historyPrefersTheListDurationAndCanUseAReadyRecording() {
+        val travel = DemoTravel("t", durationSec = 0)
+        assertNull(travel.displayDurationSec(null))
+        assertNull(travel.displayDurationSec(0))
+        assertEquals(56, travel.displayDurationSec(56))
+        assertEquals(56, travel.copy(durationSec = null).displayDurationSec(56))
+        assertEquals(60, travel.copy(durationSec = 60).displayDurationSec(56))
+    }
+
     @Test fun scriptUpdatesCannotRaceWithExitOrAPendingTransition() {
         val idle = DemoTravelTransition()
         val running = TravelStatusValue.Running

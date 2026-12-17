@@ -5,7 +5,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
+import cn.happyoyster.opensdk.EndTravelData
 import cn.happyoyster.opensdk.SDKError
+import cn.happyoyster.opensdk.demo.BuildConfig
 import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
 import kotlinx.coroutines.CancellationException
 
@@ -45,8 +47,10 @@ internal object SdkDemoLog {
         } else {
             mainHandler.post { appendEntry(entry) }
         }
-        val line = if (detail == null) label else "$label | $detail"
-        Log.i(SDK_DEMO_LOG_TAG, "[${kind.name}] $line")
+        if (BuildConfig.DEBUG) {
+            val line = if (detail == null) label else "$label | $detail"
+            Log.i(SDK_DEMO_LOG_TAG, "[${kind.name}] $line")
+        }
     }
 
     fun clear() {
@@ -62,7 +66,7 @@ internal object SdkDemoLog {
 
     suspend fun <T> sdkCall(
         label: String,
-        render: (T) -> String = { it.toString() },
+        render: (T) -> String,
         block: suspend () -> T,
     ): Result<T> {
         add(SdkDemoLogKind.SDK_CALL, label)
@@ -73,7 +77,7 @@ internal object SdkDemoLog {
 
     fun <T> sdkCallSync(
         label: String,
-        render: (T) -> String = { it.toString() },
+        render: (T) -> String,
         block: () -> T,
     ): Result<T> {
         add(SdkDemoLogKind.SDK_CALL, label)
@@ -87,7 +91,7 @@ internal object SdkDemoLog {
 
     suspend fun <T> gatewayCall(
         label: String,
-        render: (T) -> String = { it.toString() },
+        render: (T) -> String,
         block: suspend () -> T,
     ): Result<T> {
         val startMs = SystemClock.elapsedRealtime()
@@ -104,6 +108,15 @@ internal fun <T> Result<T>.rethrowCancellation(): Result<T> {
     return this
 }
 
+internal fun EndTravelData.sdkDemoLogString(): String {
+    val result = "status=${status.rawValue}"
+    return when {
+        durationPending -> "$result, duration=pending"
+        durationSec > 0 -> "$result, duration=${durationSec}s"
+        else -> result
+    }
+}
+
 internal fun Throwable.sdkDemoLogString(): String =
     when (this) {
         is SDKError -> "SDKError(code=$code, rawType=${raw?.javaClass?.simpleName ?: "null"})"
@@ -111,5 +124,6 @@ internal fun Throwable.sdkDemoLogString(): String =
             val safeErrorCode = errorCode?.takeIf { it.matches(SAFE_ERROR_CODE) }
             "GatewayError(code=$code, errorCode=$safeErrorCode)"
         }
-        else -> message ?: javaClass.simpleName
+        // Exception messages can contain signed URLs and raw response payloads.
+        else -> javaClass.simpleName
     }

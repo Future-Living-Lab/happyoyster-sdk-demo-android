@@ -26,9 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.ActiveTravel
 import cn.happyoyster.opensdk.demo.ui.ErrorBanner
@@ -52,13 +50,45 @@ internal fun TravelScreen(
     }
 }
 
+@Composable
+internal fun AdventureStage(
+    modifier: Modifier,
+    travel: ActiveTravel,
+    actions: @Composable () -> Unit,
+) {
+    var logExpanded by rememberSaveable { mutableStateOf(travel.data.aspectRatio != "9:16") }
+    BoxWithConstraints(modifier) {
+        // Reserve space for the inline log and controls even on short screens.
+        val videoLimit = maxHeight * 0.42f
+        val controlLimit = minOf(300.dp, maxHeight * 0.45f)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TravelVideoView(travel.videoView, travel.data.aspectRatio, Modifier.heightIn(max = videoLimit))
+            AdventureLogView(
+                modifier = Modifier.fillMaxWidth().then(if (logExpanded) Modifier.weight(1f) else Modifier),
+                expanded = logExpanded,
+                onToggle = { logExpanded = !logExpanded },
+            )
+            DemoCard(
+                Modifier.fillMaxWidth().then(if (logExpanded) Modifier.heightIn(max = controlLimit) else Modifier.weight(1f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    actions()
+                }
+            }
+        }
+    }
+}
+
 /** Keep the player, status and exit action outside the scrollable controls. */
 @Composable
 internal fun TravelStage(
     modifier: Modifier,
     travel: ActiveTravel,
     toolbar: @Composable () -> Unit,
-    actions: @Composable (Dp) -> Unit,
+    actions: @Composable () -> Unit,
 ) {
     var logOpen by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(modifier) {
@@ -77,14 +107,11 @@ internal fun TravelStage(
         }
         val panel: @Composable (Modifier) -> Unit = { panelModifier ->
             DemoCard(panelModifier) {
-                BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
-                    val panelHeight = maxHeight
-                    Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        actions(panelHeight)
-                    }
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(10.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    actions()
                 }
             }
         }
@@ -106,11 +133,6 @@ internal fun TravelStage(
 
 @Composable
 private fun TravelHeader(travel: ActiveTravel, onOpenLog: () -> Unit) {
-    val model = if (travel.data.mode == ModeValue.Adventure) {
-        travel.data.model?.takeIf(String::isNotBlank) ?: stringResource(R.string.travel_model_unreported)
-    } else {
-        travel.data.mode.rawValue
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -120,7 +142,7 @@ private fun TravelHeader(travel: ActiveTravel, onOpenLog: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                model,
+                travel.data.mode.rawValue,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,

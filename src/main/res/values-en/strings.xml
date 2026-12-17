@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="error_duration">Enter a whole number from 60 to 600 seconds, or leave the duration blank.</string>
+    <string name="error_temp_key_too_short">The temporary key is missing or expires too soon. Check the gateway’s key settings.</string>
     <string name="error_model_mismatch">Could not verify Adventure 1.5. Check the gateway route and the model used to create this world.</string>
     <string name="error_content_rejected">The service declined this input. Try different content.</string>
     <string name="error_model_busy">The concurrency limit for this model has been reached. Try again later.</string>
@@ -11,6 +12,10 @@
     <string name="status_error_message">%1$s failed: %2$s</string>
     <string name="dismiss_error">Dismiss</string>
     <string name="gateway_error_with_code">%1$s (error code: %2$s)</string>
+    <string name="gateway_https_required">Enter an HTTPS gateway URL without credentials, query parameters or a fragment.</string>
+    <string name="error_world_id_mismatch">The gateway returned a different world. Refresh the list and try again.</string>
+    <string name="error_invalid_travel_ticket">The entry ticket is invalid or has expired. Enter the world again.</string>
+    <string name="error_gateway_mode">The gateway returned a different mode. Check the gateway route.</string>
     <string name="gateway_error_generic">The gateway request failed. Check the network and Gateway configuration, then retry.</string>
     <string name="gateway_error_main_api_key">Creating a world requires the main API Key. Check the server-side Gateway configuration.</string>
     <string name="gateway_error_invalid_first_frame">The first-frame image is invalid or incomplete. Choose it again or use the Paste Base64 button.</string>
@@ -58,7 +63,7 @@
     <string name="image_input_paste">Paste Base64</string>
     <string name="image_input_clear">Clear</string>
     <string name="image_input_importing">Reading…</string>
-    <string name="image_base64_loaded">Base64 image loaded (%1$d characters)</string>
+    <string name="image_base64_loaded">Base64 image loaded (length %1$d)</string>
     <string name="image_import_clipboard_empty">The clipboard does not contain text.</string>
     <string name="image_import_invalid_base64">Invalid Base64. Make sure the complete value was copied.</string>
     <string name="image_import_incomplete">The image is incomplete and may have been truncated while copying or pasting.</string>
@@ -69,8 +74,8 @@
     <string name="image_import_first_frame_aspect_ratio">The first frame must be landscape with an aspect ratio between 1.5 and 2.0.</string>
     <string name="image_import_portrait_aspect_ratio">The Acting first frame must be portrait with an aspect ratio between 0.5 and 0.67.</string>
     <string name="image_import_read_failed">Could not read the image. Try again.</string>
-    <string name="characters_count_required">%1$d / %2$d characters, required</string>
-    <string name="characters_count_limit">%1$d / %2$d characters</string>
+    <string name="characters_count_required">Characters %1$d / %2$d, required</string>
+    <string name="characters_count_limit">Characters %1$d / %2$d</string>
     <string name="create_world_button">Create world</string>
     <string name="creation_model_label">Creation model</string>
     <string name="creation_model_simple">Simple (prompt)</string>
@@ -79,13 +84,13 @@
     <string name="script_list_preset_label">Preset script</string>
     <string name="script_list_preset_placeholder">Choose a preset script</string>
     <string name="script_list_presets_missing">Failed to load preset scripts</string>
-    <string name="script_list_preset_option">%1$s · %2$s · %3$d turns</string>
+    <string name="script_list_preset_option">%1$s · %2$s · Turns 1–%3$d</string>
     <string name="script_list_subject_summary">Subjects (%1$d): %2$s</string>
     <string name="script_list_synopsis_label">Synopsis</string>
     <string name="script_list_first_frame_editable">Defaults to the preset image. Enter a URL, choose an image, or paste Base64.</string>
     <string name="script_list_editor_label">ScriptList JSON (editable)</string>
     <string name="script_list_editor_help">You can edit subjects / acts. Creation requires exactly 45 acts.</string>
-    <string name="script_list_editor_invalid">Enter valid ScriptList JSON with exactly 45 acts and sequential turns 1-45.</string>
+    <string name="script_list_editor_invalid">Enter valid ScriptList JSON with exactly 45 acts and sequential turns 1–45.</string>
     <string name="play_title">Play</string>
     <string name="play_description">Enter a ready world or pull down to refresh build progress.</string>
     <string name="no_worlds_title">No worlds loaded</string>
@@ -121,7 +126,7 @@
     <string name="download_video_button">Download</string>
     <string name="download_started">Video download started</string>
     <string name="download_completed">Video download completed</string>
-    <string name="travel_duration_short">%1$d sec</string>
+    <string name="travel_duration_short">%1$d s</string>
     <string name="status_unknown">unknown</string>
     <string name="failure_code">Error code: %1$s</string>
     <string name="world_failure_generic">World creation failed. Try again later.</string>
@@ -159,16 +164,20 @@
     <string name="language_chinese">中文</string>
     <string name="language_english">English</string>
     <string name="travel_title">Travel</string>
+    <string name="travel_mode">mode=%1$s</string>
+    <string name="travel_status">status=%1$s</string>
+    <string name="travel_session_model">Session model: %1$s</string>
+    <string name="adventure_duration_effective">Granted duration: %1$d s</string>
     <string name="sdk_call_log">SDK call log</string>
     <string name="copy_log">Copy</string>
     <string name="clear_log">Clear</string>
     <string name="collapse_log">Collapse</string>
+    <string name="expand_log">Expand</string>
     <string name="travel_status_pausing">pausing</string>
     <string name="travel_status_init">init</string>
     <string name="travel_status_pending">Waiting</string>
     <string name="travel_status_running">Running</string>
     <string name="travel_status_paused">Paused</string>
-    <string name="travel_instruction_open">Instruct</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
     <string name="rewind_sec">Rewind sec</string>
@@ -196,9 +205,11 @@
     <string name="update_script_button">Update script (45 turns)</string>
     <string name="update_script_updating">Updating script…</string>
     <string name="update_script_accepted">Script update accepted</string>
-    <string name="update_script_editor_help">You can edit act content. Updates require exactly 45 acts with turns 1-45.</string>
-    <string name="update_script_editor_invalid">Update script must be valid JSON with exactly 45 acts and sequential turns 1-45.</string>
+    <string name="update_script_unconfirmed">The server did not confirm the script update.</string>
+    <string name="update_script_editor_help">You can edit act content. Updates require exactly 45 acts with turns 1–45.</string>
+    <string name="update_script_editor_invalid">Update script must be valid JSON with exactly 45 acts and sequential turns 1–45.</string>
     <string name="travel_auto_exited_completed">Travel completed normally, exited the playback screen.</string>
+    <string name="travel_ended_duration_pending">Session ended. Check History for the duration once the recording is ready.</string>
     <string name="travel_already_active">A travel is already in progress. End it before starting another.</string>
     <string name="status_error">ERROR</string>
     <string name="sdk_error_invalid_token">Invalid or expired token. Refresh the temporary token and start travel again.</string>

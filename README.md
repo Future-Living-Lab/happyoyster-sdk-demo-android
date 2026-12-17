@@ -21,7 +21,7 @@ Gradle resolves `cn.happyoyster:opensdk:0.3.2` from Maven Central and Alibaba RT
 
 1. On **Create**, choose Wander and check that the page shows Adventure 1.5. Add a prompt and a landscape first frame, select first- or third-person view, choose `480p` or `720p` and tap **Create world**. The session inherits the world's resolution.
 2. On **Play**, when the world is ready, enter `125` seconds and tap **Start travel**. Check the session model (`happyoyster-1.5-adventure`), the granted duration and the first video frame. Enter **any integer from 60 through 600** or leave the field blank for the 60-second default. Try 59 and 601 to check the validation message.
-3. Once the session is **running**, move forward, turn the camera and wave together. Release each input separately. Send “Change the sky to sunset,” check the acknowledgment and observe the video. Expand the SDK call log for diagnostics. It starts collapsed.
+3. Once the session is **running**, check the SDK call log below the video. Collapse it for more room. Scroll through the movement, camera and interaction controls. In the text field below them, send “Change the sky to sunset,” check the acknowledgment and observe the video.
 4. End the session, find it in **History** and play or download the recording when ready.
 
 Play and History default to Wander. Creating a world sets Play to the new world’s mode and sorts newest first. Wait for entry to finish before starting another session. The app asks for confirmation before deleting a world.
@@ -51,11 +51,11 @@ The [gateway client](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGat
 | Acting | `3` | `happyoyster-1.0-acting` |
 
 - The Wander creation body includes `mode=1`, `model=happyoyster-1.5-adventure` and `resolution`. World and history list queries for Wander include `model`. The gateway returns `X-Happy-Oyster-Model: happyoyster-1.5-adventure` as a **response header** so the app can verify the route.
-- `/server-api/temp-api-key` issues a temporary API Key without a mode header. The app keeps this key in memory only. Before entry it refreshes the key if needed, obtains a one-time ticket from `/server-api/travel-credential` and calls `startTravel`. The ticket expires in 30 minutes and is consumed on successful entry.
+- `/server-api/temp-api-key` issues a temporary API Key without a mode header. The app keeps this key in memory only. It checks the key before and after requesting a ticket from `/server-api/travel-credential`. For Adventure, it refreshes the key unless the remaining lifetime exceeds the selected duration by more than 30 seconds. The app verifies the ticket belongs to the selected world before calling `startTravel`. The ticket expires in 30 minutes and is consumed on successful entry.
 - Story in Simple mode supports up to six reference images and text instructions. ScriptList uses a separate first frame. Send all 45 consecutively numbered `acts` through `POST /server-api/travels/update-script` for each script update. `storyV2` supports pause, resume and rewind in four-second increments.
 - Acting requires a prompt and a first frame matching the selected `9:16` or `16:9` canvas. It supports text instructions, with pause and resume for `actingV2`. The player uses the `aspectRatio` returned by `startTravel`.
 
-Use the sample gateways and cleartext HTTP only for development. Use HTTPS, authentication, authorization and rate limits on your production server.
+Debug builds allow a local HTTP gateway. Release builds require HTTPS and disable the demo’s system debug logs. Enter the final gateway URL because the app does not follow gateway redirects. Add authentication, authorization and rate limits to your production server.
 
 ## Command-line build
 

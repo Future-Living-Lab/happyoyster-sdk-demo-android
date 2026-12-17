@@ -33,12 +33,6 @@ import cn.happyoyster.opensdk.demo.ui.DemoDialog
 
 @Composable
 internal fun TravelLogView(onDismiss: () -> Unit) {
-    val entries = SdkDemoLog.entries
-    val listState = rememberLazyListState()
-    val context = LocalContext.current
-    LaunchedEffect(entries.lastOrNull()) {
-        if (entries.isNotEmpty()) listState.scrollToItem(entries.lastIndex)
-    }
     DemoDialog(onDismissRequest = onDismiss) {
         DemoCard(Modifier.fillMaxSize(0.95f)) {
             Row(
@@ -53,22 +47,63 @@ internal fun TravelLogView(onDismiss: () -> Unit) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.collapse_log)) }
             }
             HorizontalDivider()
-            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
-                items(entries) { entry -> TravelLogEntryRow(entry) }
-            }
+            LogEntries(Modifier.weight(1f).fillMaxWidth())
             HorizontalDivider()
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(enabled = entries.isNotEmpty(), onClick = { context.copyLogToClipboard(entries.toClipboardText()) }) {
-                    Text(stringResource(R.string.copy_log))
-                }
-                TextButton(enabled = entries.isNotEmpty(), onClick = SdkDemoLog::clear) {
-                    Text(stringResource(R.string.clear_log))
-                }
+                LogActions()
             }
         }
+    }
+}
+
+@Composable
+internal fun AdventureLogView(modifier: Modifier, expanded: Boolean, onToggle: () -> Unit) {
+    DemoCard(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.sdk_call_log),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            LogActions()
+            TextButton(onClick = onToggle) {
+                Text(stringResource(if (expanded) R.string.collapse_log else R.string.expand_log))
+            }
+        }
+        if (expanded) {
+            HorizontalDivider()
+            LogEntries(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun LogActions() {
+    val entries = SdkDemoLog.entries
+    val context = LocalContext.current
+    TextButton(enabled = entries.isNotEmpty(), onClick = { context.copyLogToClipboard(entries.toClipboardText()) }) {
+        Text(stringResource(R.string.copy_log))
+    }
+    TextButton(enabled = entries.isNotEmpty(), onClick = SdkDemoLog::clear) {
+        Text(stringResource(R.string.clear_log))
+    }
+}
+
+@Composable
+private fun LogEntries(modifier: Modifier) {
+    val entries = SdkDemoLog.entries
+    val listState = rememberLazyListState()
+    LaunchedEffect(entries.lastOrNull()) {
+        if (entries.isNotEmpty()) listState.scrollToItem(entries.lastIndex)
+    }
+    LazyColumn(state = listState, modifier = modifier) {
+        items(entries) { entry -> TravelLogEntryRow(entry) }
     }
 }
 

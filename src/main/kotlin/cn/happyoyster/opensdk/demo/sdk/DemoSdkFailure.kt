@@ -4,7 +4,7 @@ import cn.happyoyster.opensdk.SDKError
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Reads only the public 0.2.3 failed-status payload; raw diagnostic text is never displayed. */
+/** Only the public failed-status code is safe to show in the UI. */
 internal fun SDKError.travelFailureCode(): String? {
     if (code != 500001) return null
     val payload = raw as? JsonObject ?: return null

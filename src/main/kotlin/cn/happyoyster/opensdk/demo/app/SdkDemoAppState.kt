@@ -2,14 +2,15 @@ package cn.happyoyster.opensdk.demo.app
 
 import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
 import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.AdventureCommand
 import cn.happyoyster.opensdk.HappyOysterListener
@@ -88,7 +89,7 @@ internal class SdkDemoAppState(
         private set
     var coverLoadingWorldIds by mutableStateOf<Set<String>>(emptySet())
         private set
-    var coverRefreshKey by mutableStateOf(0)
+    var coverRefreshKey by mutableIntStateOf(0)
         private set
 
     var travels by mutableStateOf<List<DemoTravel>>(emptyList())
@@ -106,7 +107,7 @@ internal class SdkDemoAppState(
         private set
     var artifactFailedTravelIds by mutableStateOf<Set<String>>(emptySet())
         private set
-    var artifactRefreshKey by mutableStateOf(0)
+    var artifactRefreshKey by mutableIntStateOf(0)
         private set
     var worldDetailsById by mutableStateOf<Map<String, DemoWorld>>(emptyMap())
         private set
@@ -415,7 +416,7 @@ internal class SdkDemoAppState(
         job.start()
     }
 
-    fun loadWorldCover(world: DemoWorld) {
+    suspend fun loadWorldCover(world: DemoWorld) {
         if (world.needsBuildTracking()) {
             trackWorldBuild(world)
             return
@@ -423,11 +424,11 @@ internal class SdkDemoAppState(
         val epoch = gatewayEpoch
         val client = gatewayClient ?: return
         val worldId = world.encryptedWorldId
-        if (world.imageUrl != null || worldId in coverRequestedWorldIds || worldId in coverLoadingWorldIds) return
-        coverRequestedWorldIds = coverRequestedWorldIds + worldId
+        if (!world.imageUrl.isNullOrBlank() || worldId in coverRequestedWorldIds || worldId in coverLoadingWorldIds) return
         coverLoadingWorldIds = coverLoadingWorldIds + worldId
-        scope.launch {
+        try {
             coverRequestLimiter.withPermit {
+                if (gatewayEpoch != epoch) return
                 SdkDemoLog.gatewayCall(
                     label = "GET /server-api/worlds/build-status",
                     render = { status -> "world=${status.encryptedWorldId}, firstFrame=${status.firstFrame != null}" },
@@ -436,22 +437,22 @@ internal class SdkDemoAppState(
                     client.getBuildStatus(worldId, mode)
                 }
                     .onSuccess { status ->
-                        if (gatewayEpoch != epoch) return@onSuccess
+                        if (gatewayEpoch != epoch || worlds.none { it.encryptedWorldId == worldId }) return@onSuccess
                         worlds = worlds.replaceWorld(status)
                     }
                     .onFailure {
                         if (gatewayEpoch != epoch) return@onFailure
-                        coverRequestedWorldIds = coverRequestedWorldIds - worldId
                         SdkDemoLog.add(
                             SdkDemoLogKind.ERROR,
                             "cover status load",
                             "world=$worldId, ${it.sdkDemoLogString()}",
                         )
                     }
-                    .also {
-                        if (gatewayEpoch == epoch) coverLoadingWorldIds = coverLoadingWorldIds - worldId
-                    }
+                // A completed lookup, even without a preview, waits for an explicit refresh.
+                if (gatewayEpoch == epoch) coverRequestedWorldIds = coverRequestedWorldIds + worldId
             }
+        } finally {
+            if (gatewayEpoch == epoch) coverLoadingWorldIds = coverLoadingWorldIds - worldId
         }
     }
 
@@ -557,7 +558,7 @@ internal class SdkDemoAppState(
 
     fun downloadVideo(url: String) {
         runCatching {
-            val uri = Uri.parse(url)
+            val uri = url.toUri()
             val fileName = uri.lastPathSegment
                 ?.substringBefore('?')
                 ?.takeIf { it.isNotBlank() }
@@ -680,8 +681,12 @@ internal class SdkDemoAppState(
                     },
                 )
             }
-                .onSuccess { if (activeTravel === travel) toast(R.string.update_script_accepted) }
-                .onFailure { if (activeTravel === travel) report(R.string.action_update_script, it) }
+                .onSuccess {
+                    if (activeTravel === travel && !endingTravel) {
+                        toast(if (it.accepted == true) R.string.update_script_accepted else R.string.update_script_unconfirmed)
+                    }
+                }
+                .onFailure { if (activeTravel === travel && !endingTravel) report(R.string.action_update_script, it) }
             if (activeTravel === travel) updatingScript = false
         }
     }
@@ -735,26 +740,24 @@ internal class SdkDemoAppState(
                 if (mode == WorldKind.Wander && model != world.model) {
                     throw DemoGatewayException("Adventure route changed", errorCode = "MODEL_ROUTE_MISMATCH")
                 }
-                val key = temporaryKey?.takeIf { it.isFresh() } ?: requestToken(requireGatewayClient())
-                ensureGatewayEpoch(epoch)
-                temporaryKey = key
-                initializeSdkForWorld(world, model, key.token)
+                val travelSeconds = mode.tokenCoverageSeconds(maxExperienceTimeSec)
+                entryKey(epoch, travelSeconds)
                 val credential = SdkDemoLog.gatewayCall(
                     label = "POST /server-api/travel-credential",
                     render = { "world=${it.encryptedWorldId}, expiresIn=${it.expiresIn}" },
                 ) {
                     requireGatewayClient().getTravelCredential(world.encryptedWorldId, mode)
                 }.getOrThrow()
-                ensureGatewayEpoch(epoch)
+                // A slow ticket exchange can use up the key's remaining margin.
+                val key = entryKey(epoch, travelSeconds)
+                initializeSdkForWorld(world, model, key.token)
                 val started = SdkDemoLog.sdkCall(
                     label = "HappyOyster.startTravel(ticket, maxExperienceTimeSec=$maxExperienceTimeSec)",
                     render = { "travel=${it.encryptedTravelId}, mode=${it.mode.rawValue}, maxExperienceTimeSec=${it.maxExperienceTimeSec}, firstFrame=${!it.firstFrame.isNullOrBlank()}" },
                 ) { sdkSession.startTravel(credential.ticket, maxExperienceTimeSec) }.getOrThrow()
                 try {
                     ensureGatewayEpoch(epoch)
-                    if (!started.matchesMode(mode)) {
-                        throw DemoGatewayException("Unexpected session model or mode", errorCode = "MODEL_ROUTE_MISMATCH")
-                    }
+                    started.validateEntry(world.encryptedWorldId, mode)
                     val worldWithCover = world.withFirstFrame(started.firstFrame)
                     worlds = worlds.replaceWorld(worldWithCover)
                     ActiveTravel(
@@ -780,22 +783,22 @@ internal class SdkDemoAppState(
     }
 
     fun endTravel() {
-        if (activeTravel == null || endingTravel) return
+        val travel = activeTravel ?: return
+        if (endingTravel) return
         error = null
         endingTravel = true
         scope.launch {
-            SdkDemoLog.sdkCall(
+            if (activeTravel !== travel) return@launch
+            val result = SdkDemoLog.sdkCall(
                 label = "HappyOyster.endTravel()",
-                render = { "status=${it.status.rawValue}, duration=${it.durationSec}s" },
+                render = { it.sdkDemoLogString() },
             ) { sdkSession.endTravel() }
-                .onSuccess {
-                    leaveTravelScreen()
-                    refreshTravels()
-                }
-                .onFailure {
-                    report(R.string.action_end_travel, it)
-                    leaveTravelScreen()
-                }
+            if (activeTravel !== travel) return@launch
+            leaveTravelScreen()
+            result.onSuccess {
+                if (it.durationPending) toast(R.string.travel_ended_duration_pending)
+                refreshTravels()
+            }.onFailure { report(R.string.action_end_travel, it) }
         }
     }
 
@@ -909,15 +912,26 @@ internal class SdkDemoAppState(
         updateScriptDraft = ""
     }
 
-    private suspend fun requestToken(client: DemoGatewayClient) =
+    private suspend fun entryKey(epoch: Long, travelSeconds: Int): TempApiKey {
+        ensureGatewayEpoch(epoch)
+        temporaryKey?.takeIf { it.isFresh(travelSeconds = travelSeconds) }?.let { return it }
+        val key = requestToken(requireGatewayClient(), travelSeconds)
+        ensureGatewayEpoch(epoch)
+        temporaryKey = key
+        return key
+    }
+
+    private suspend fun requestToken(client: DemoGatewayClient, travelSeconds: Int = 0) =
         SdkDemoLog.gatewayCall(
             label = "POST /server-api/temp-api-key",
             render = { "expiresAt=${it.expiresAtSec}" },
-        ) { client.mintTempApiKey() }.getOrThrow().also {
-            require(it.isFresh()) {
-                "Gateway returned an empty or expiring temporary key"
+        ) {
+            client.mintTempApiKey().also {
+                if (!it.isFresh(travelSeconds = travelSeconds)) {
+                    throw DemoGatewayException("Empty or expiring temporary key", errorCode = "TEMP_KEY_TOO_SHORT")
+                }
             }
-        }
+        }.getOrThrow()
 
     fun loadHistoryWorldDetail(travel: DemoTravel) {
         val worldId = travel.encryptedWorldId ?: return

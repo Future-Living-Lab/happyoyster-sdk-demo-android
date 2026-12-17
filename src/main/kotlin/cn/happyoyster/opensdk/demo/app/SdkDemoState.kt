@@ -3,10 +3,13 @@ package cn.happyoyster.opensdk.demo.app
 import android.view.SurfaceView
 import androidx.annotation.StringRes
 import cn.happyoyster.opensdk.CreationModelValue
+import cn.happyoyster.opensdk.EndTravelData
 import cn.happyoyster.opensdk.ModeValue
 import cn.happyoyster.opensdk.StartTravelData
 import cn.happyoyster.opensdk.TravelStatusValue
 import cn.happyoyster.opensdk.demo.gateway.CameraView
+import cn.happyoyster.opensdk.demo.gateway.DemoGatewayException
+import cn.happyoyster.opensdk.demo.gateway.DemoTravel
 import cn.happyoyster.opensdk.demo.gateway.DemoWorld
 import cn.happyoyster.opensdk.demo.gateway.StoryCreationModel
 import cn.happyoyster.opensdk.demo.gateway.StoryResolution
@@ -33,8 +36,30 @@ internal data class ActiveTravel(
     val videoView: SurfaceView,
 )
 
-internal fun TempApiKey.isFresh(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
-    token.isNotBlank() && expiresAtSec > nowSec + 30L
+// The SDK maps a missing recording duration to zero while the video is processing.
+internal val EndTravelData.durationPending: Boolean
+    get() = status == TravelStatusValue.Completed && durationSec == 0
+
+internal fun DemoTravel.displayDurationSec(videoDurationSec: Int?): Int? =
+    durationSec?.takeIf { it > 0 } ?: videoDurationSec?.takeIf { it > 0 }
+
+/** Status polling, instructions and exit all use the key obtained before entry. */
+internal fun TempApiKey.isFresh(
+    nowSec: Long = System.currentTimeMillis() / 1000L,
+    travelSeconds: Int = 0,
+): Boolean = token.isNotBlank() && expiresAtSec > nowSec + travelSeconds + 30L
+
+internal fun WorldKind.tokenCoverageSeconds(maxExperienceTimeSec: Int?): Int =
+    if (this == WorldKind.Wander) maxExperienceTimeSec ?: 60 else 0
+
+internal fun StartTravelData.validateEntry(worldId: String, kind: WorldKind) {
+    if (encryptedWorldId != worldId) {
+        throw DemoGatewayException("Unexpected session world", errorCode = "WORLD_ID_MISMATCH")
+    }
+    if (!matchesMode(kind)) {
+        throw DemoGatewayException("Unexpected session model or mode", errorCode = "MODEL_ROUTE_MISMATCH")
+    }
+}
 
 internal fun StartTravelData.matchesMode(kind: WorldKind): Boolean = when (kind) {
     WorldKind.Wander -> mode == ModeValue.Adventure && model == kind.model

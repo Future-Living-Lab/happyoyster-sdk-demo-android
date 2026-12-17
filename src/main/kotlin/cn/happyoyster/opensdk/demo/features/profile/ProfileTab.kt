@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cn.happyoyster.opensdk.demo.BuildConfig
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.config.SdkDemoConfig
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
@@ -70,7 +71,12 @@ internal fun ProfileTab(
                     isError = gatewayError,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                     supportingText = {
-                        Text(stringResource(if (gatewayError) R.string.gateway_url_invalid else R.string.gateway_base_url_help))
+                        val hint = when {
+                            !BuildConfig.DEBUG -> R.string.gateway_https_required
+                            gatewayError -> R.string.gateway_url_invalid
+                            else -> R.string.gateway_base_url_help
+                        }
+                        Text(stringResource(hint))
                     },
                 )
                 OutlinedTextField(

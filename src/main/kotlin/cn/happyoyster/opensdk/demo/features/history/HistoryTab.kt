@@ -1,6 +1,5 @@
 package cn.happyoyster.opensdk.demo.features.history
 
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +41,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.core.net.toUri
 import cn.happyoyster.opensdk.demo.R
 import cn.happyoyster.opensdk.demo.app.DemoPageStatus
+import cn.happyoyster.opensdk.demo.app.displayDurationSec
 import cn.happyoyster.opensdk.demo.config.SdkDemoLanguage
 import cn.happyoyster.opensdk.demo.gateway.ArtifactMedia
 import cn.happyoyster.opensdk.demo.gateway.DemoTravel
@@ -173,7 +174,7 @@ internal fun HistoryTab(
                             }
                             TravelMetaLine(
                                 mode = travel.mode,
-                                durationSec = travel.durationSec,
+                                durationSec = travel.displayDurationSec(media?.durationSec),
                                 timeText = (travel.createdAt ?: travel.endedAt).readableSdkDemoDateTime(language),
                             )
                             if (travel.status.equals("failed", ignoreCase = true)) {
@@ -271,7 +272,7 @@ private fun ArtifactVideoCard(
     val context = LocalContext.current
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+            setMediaItem(MediaItem.fromUri(url.toUri()))
             prepare()
             playWhenReady = false
         }

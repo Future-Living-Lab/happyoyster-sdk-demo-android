@@ -3,7 +3,9 @@ package cn.happyoyster.opensdk.demo.features.travel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -12,15 +14,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.AdventureCommand
@@ -36,8 +34,6 @@ import cn.happyoyster.opensdk.demo.app.canSendText
 import cn.happyoyster.opensdk.demo.app.isValidAdventureInstruction
 import cn.happyoyster.opensdk.demo.app.supportsText
 import cn.happyoyster.opensdk.demo.ui.DemoButton
-import cn.happyoyster.opensdk.demo.ui.DemoCard
-import cn.happyoyster.opensdk.demo.ui.DemoDialog
 import cn.happyoyster.opensdk.demo.ui.SdkDemoSuccessColor
 import cn.happyoyster.opensdk.demo.ui.DemoOutlinedButton
 import cn.happyoyster.opensdk.demo.ui.ScriptListPresetPicker
@@ -75,7 +71,32 @@ internal fun TravelControls(
     val isActing = travel.data.mode == ModeValue.Acting
     val isAdventure = travel.data.mode == ModeValue.Adventure
     val canSubmit = !pausing && !recovering && !ending && !sendingInstruct && travel.data.canSendText(status)
-    var instructionOpen by rememberSaveable { mutableStateOf(false) }
+    if (isAdventure) {
+        AdventureStage(modifier, travel) {
+            Text(stringResource(R.string.travel_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                travel.world.displayName ?: stringResource(R.string.world_generating_title),
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "${stringResource(R.string.travel_mode, travel.data.mode.rawValue)} · " +
+                    stringResource(R.string.travel_status, travelStatusText(pausing, recovering, status)),
+            )
+            if (transition.uncertain) Text(stringResource(R.string.travel_transition_uncertain))
+            val model = travel.data.model?.takeIf(String::isNotBlank) ?: stringResource(R.string.travel_model_unreported)
+            Text(stringResource(R.string.travel_session_model, model))
+            travel.data.maxExperienceTimeSec?.let { Text(stringResource(R.string.adventure_duration_effective, it)) }
+            AdventureControls(running = status == TravelStatusValue.Running && !ending, onCommand = onCommand)
+            if (travel.data.supportsText) {
+                InstructionEditor(instructText, onInstructChange, canSubmit, onSendInstruct, isAdventure = true)
+            }
+            Spacer(Modifier.height(2.dp))
+            DemoOutlinedButton(onClick = onEnd, enabled = !ending, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.end_travel))
+            }
+        }
+        return
+    }
     TravelStage(
         modifier = modifier,
         travel = travel,
@@ -100,25 +121,13 @@ internal fun TravelControls(
                         )
                     }
                 }
-                if (isAdventure && travel.data.supportsText) {
-                    DemoButton(onClick = { instructionOpen = true }, enabled = !ending) {
-                        Text(stringResource(R.string.travel_instruction_open))
-                    }
-                }
                 DemoOutlinedButton(onClick = onEnd, enabled = !ending) {
                     Text(stringResource(R.string.end_travel), color = MaterialTheme.colorScheme.error)
                 }
             }
         },
-    ) { panelHeight ->
+    ) {
         if (transition.uncertain) Text(stringResource(R.string.travel_transition_uncertain))
-        if (isAdventure) {
-            AdventureControls(
-                panelHeight = panelHeight,
-                running = status == TravelStatusValue.Running && !ending,
-                onCommand = onCommand,
-            )
-        }
         if (isDirecting || isActing) {
             PlaybackControls(
                 isDirecting = isDirecting,
@@ -185,74 +194,39 @@ internal fun TravelControls(
                     ),
                 )
             }
-        } else if (!isAdventure && travel.data.supportsText) {
-            OutlinedTextField(
-                value = instructText,
-                onValueChange = onInstructChange,
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 5,
-                label = { Text(stringResource(R.string.directing_instruct)) },
-            )
-            DemoButton(
-                onClick = onSendInstruct,
-                enabled = canSubmit && instructText.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.send_instruct))
-            }
+        } else if (travel.data.supportsText) {
+            InstructionEditor(instructText, onInstructChange, canSubmit, onSendInstruct, isAdventure = false)
         }
-    }
-    if (instructionOpen && isAdventure && travel.data.supportsText) {
-        AdventureInstructionDialog(
-            text = instructText,
-            onChange = onInstructChange,
-            canSubmit = canSubmit,
-            onDismiss = { instructionOpen = false },
-            onSend = {
-                onSendInstruct()
-                instructionOpen = false
-            },
-        )
     }
 }
 
 @Composable
-private fun AdventureInstructionDialog(
+private fun InstructionEditor(
     text: String,
     onChange: (String) -> Unit,
     canSubmit: Boolean,
-    onDismiss: () -> Unit,
     onSend: () -> Unit,
+    isAdventure: Boolean,
 ) {
-    DemoDialog(onDismissRequest = onDismiss) {
-        DemoCard {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val valid = text.isValidAdventureInstruction()
-                val tooLong = text.isNotBlank() && !valid
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = onChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    maxLines = 5,
-                    label = { Text(stringResource(R.string.travel_text_instruction)) },
-                    isError = tooLong,
-                    supportingText = if (tooLong) {
-                        { Text(stringResource(R.string.adventure_instruction_too_long)) }
-                    } else null,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-                    DemoButton(onClick = onSend, enabled = canSubmit && valid) {
-                        Text(stringResource(R.string.send_instruct))
-                    }
-                }
-            }
-        }
+    val tooLong = isAdventure && text.isNotBlank() && !text.isValidAdventureInstruction()
+    OutlinedTextField(
+        value = text,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 2,
+        maxLines = 5,
+        label = { Text(stringResource(if (isAdventure) R.string.travel_text_instruction else R.string.directing_instruct)) },
+        isError = tooLong,
+        supportingText = if (tooLong) {
+            { Text(stringResource(R.string.adventure_instruction_too_long)) }
+        } else null,
+    )
+    DemoButton(
+        onClick = onSend,
+        enabled = canSubmit && text.isNotBlank() && !tooLong,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.send_instruct))
     }
 }
 

@@ -1,6 +1,8 @@
 package cn.happyoyster.opensdk.demo.config
 
 import android.content.Context
+import androidx.core.content.edit
+import cn.happyoyster.opensdk.demo.BuildConfig
 import java.util.Locale
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -12,9 +14,9 @@ internal data class SdkDemoConfig(
     val configured get() = gatewayBaseUrl.isNotBlank() && sdkApiHost.isNotBlank()
 }
 
-internal fun String.isGatewayUrl(): Boolean {
+internal fun String.isGatewayUrl(allowHttp: Boolean = BuildConfig.DEBUG): Boolean {
     val value = trim()
-    if (!value.startsWith("https://", true) && !value.startsWith("http://", true)) return false
+    if (!value.startsWith("https://", true) && !(allowHttp && value.startsWith("http://", true))) return false
     if (value.any(Char::isWhitespace) || '\\' in value || value.substringAfter("://").startsWith('/')) return false
     val url = value.toHttpUrlOrNull() ?: return false
     return url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
@@ -44,13 +46,13 @@ internal class SdkDemoConfigStore(context: Context) {
 
     init {
         // Discard obsolete preferences on upgrade. Temporary keys live only in memory.
-        prefs.edit()
-            .remove("adventure_model")
-            .remove("directing_model")
-            .remove("acting_model")
-            .remove("token")
-            .remove("token_expires_at_sec")
-            .apply()
+        prefs.edit {
+            remove("adventure_model")
+            remove("directing_model")
+            remove("acting_model")
+            remove("token")
+            remove("token_expires_at_sec")
+        }
     }
 
     fun load(): SdkDemoConfig =
@@ -61,11 +63,11 @@ internal class SdkDemoConfigStore(context: Context) {
         )
 
     fun save(config: SdkDemoConfig) {
-        prefs.edit()
-            .putString(KEY_GATEWAY_BASE_URL, config.gatewayBaseUrl)
-            .putString(KEY_SDK_API_HOST, config.sdkApiHost)
-            .putString(KEY_LANGUAGE, config.language.storageValue)
-            .apply()
+        prefs.edit {
+            putString(KEY_GATEWAY_BASE_URL, config.gatewayBaseUrl)
+            putString(KEY_SDK_API_HOST, config.sdkApiHost)
+            putString(KEY_LANGUAGE, config.language.storageValue)
+        }
     }
 
     private companion object {

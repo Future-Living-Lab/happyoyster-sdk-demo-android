@@ -178,6 +178,10 @@ internal fun DemoGatewayException.sdkDemoMessage(context: Context): String {
         .orEmpty()
 
     val summary = when {
+        errorCode == "TEMP_KEY_TOO_SHORT" -> context.getString(R.string.error_temp_key_too_short)
+        errorCode == "WORLD_ID_MISMATCH" -> context.getString(R.string.error_world_id_mismatch)
+        errorCode == "INVALID_TRAVEL_TICKET" -> context.getString(R.string.error_invalid_travel_ticket)
+        errorCode == "MODE_MISMATCH" -> context.getString(R.string.error_gateway_mode)
         errorCode == "MODEL_ROUTE_MISMATCH" || code == 400005 ->
             context.getString(R.string.error_model_mismatch)
         code == 403004 || code == 403005 -> context.getString(R.string.error_content_rejected)

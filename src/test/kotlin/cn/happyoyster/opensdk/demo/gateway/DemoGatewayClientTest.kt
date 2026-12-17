@@ -1,6 +1,12 @@
 package cn.happyoyster.opensdk.demo.gateway
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -13,6 +19,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -143,6 +150,24 @@ class DemoGatewayClientTest {
         assertEquals(setOf("1"), requests.map { it.url.queryParameter("pageSize") }.toSet())
     }
 
+    @Test fun missingListDataIsNotAnEmptyPage() = runBlocking {
+        val empty = gateway(mutableListOf()) { """{"code":0,"data":{"items":[]}}""" }
+        assertTrue(empty.listWorlds(WorldKind.Wander, 1, 20).items.isEmpty())
+        assertFalse(empty.listTravels(WorldKind.Wander, 1, 20).hasMore)
+        for (data in listOf("null", "{}")) {
+            val broken = gateway(mutableListOf()) { """{"code":0,"data":$data}""" }
+            for (worlds in listOf(true, false)) {
+                try {
+                    if (worlds) broken.listWorlds(WorldKind.Wander, 1, 20)
+                    else broken.listTravels(WorldKind.Wander, 1, 20)
+                    fail("Expected a missing list to fail")
+                } catch (error: DemoGatewayException) {
+                    assertEquals("Unexpected gateway data", error.message)
+                }
+            }
+        }
+    }
+
     @Test fun missingPaginationUsesPageLengthAndInvalidEmptyPageFails() = runBlocking {
         val gateway = gateway(mutableListOf()) { request ->
             val data = if (request.url.queryParameter("page") == "1") {
@@ -212,15 +237,94 @@ class DemoGatewayClientTest {
         }
     }
 
+    @Test fun aTicketMustBeUsableAndBelongToTheRequestedWorld() = runBlocking {
+        for ((data, expected) in listOf(
+            """{"encryptedWorldId":"other","ticket":"test"}""" to "WORLD_ID_MISMATCH",
+            """{"encryptedWorldId":"w","ticket":" "}""" to "INVALID_TRAVEL_TICKET",
+            """{"encryptedWorldId":"w","ticket":"test","expiresIn":0}""" to "INVALID_TRAVEL_TICKET",
+        )) {
+            val client = gateway(mutableListOf()) { """{"code":0,"data":$data}""" }
+            expectFailure(expected) { client.getTravelCredential("w", WorldKind.Wander) }
+        }
+    }
+
+    @Test fun pendingBuildCanHaveANullModeButNotAConflictingMode() = runBlocking {
+        fun build(mode: String) = gateway(mutableListOf()) {
+            """{"output":{"code":0,"data":{"encryptedWorldId":"w","status":"generating","mode":$mode}}}"""
+        }
+        val pending = build("null").getBuildStatus("w", WorldKind.Wander)
+        assertEquals(WorldKind.Wander.worldMode, pending.mode)
+        assertEquals("generating", pending.status)
+        expectFailure("MODE_MISMATCH") { build("2").getBuildStatus("w", WorldKind.Wander) }
+        expectFailure("MODE_MISMATCH") { build("\"null\"").getBuildStatus("w", WorldKind.Wander) }
+    }
+
+    @Test fun responsesCannotChangeTheRequestedIdentityOrMode() = runBlocking {
+        val wrongId = gateway(mutableListOf()) { """{"code":0,"data":{"encryptedWorldId":"other"}}""" }
+        expectFailure("WORLD_ID_MISMATCH") { wrongId.getWorldDetail("w", WorldKind.Wander) }
+        expectFailure("WORLD_ID_MISMATCH") { wrongId.getBuildStatus("w", WorldKind.Wander) }
+        val wrongMode = gateway(mutableListOf()) {
+            """{"code":0,"data":{"items":[{"encryptedWorldId":"w","encryptedTravelId":"t","mode":3}]}}"""
+        }
+        expectFailure("MODE_MISMATCH") { wrongMode.listWorlds(WorldKind.Wander, 1, 20) }
+        expectFailure("MODE_MISMATCH") { wrongMode.listTravels(WorldKind.Story, 1, 20) }
+    }
+
+    @Test fun keyAndWorldRequestsPreserveErrorsAcrossTransportStatuses() = runBlocking {
+        val local = gateway(mutableListOf()) { """{"output":{"code":"UPSTREAM_ERROR","data":{}}}""" }
+        expectFailure("UPSTREAM_ERROR") { local.mintTempApiKey() }
+        val denied = gateway(mutableListOf(), status = 401) { """{"code":"InvalidApiKey","message":"expired"}""" }
+        expectFailure("InvalidApiKey") { denied.mintTempApiKey() }
+        expectFailure("InvalidApiKey") { denied.getWorldDetail("w", WorldKind.Wander) }
+        val badStatus = gateway(mutableListOf(), status = 502) { """{"token":"example","expires_at":100}""" }
+        try {
+            badStatus.mintTempApiKey()
+            fail("An HTTP error cannot issue a key")
+        } catch (error: DemoGatewayException) {
+            assertEquals("HTTP 502", error.message)
+        }
+    }
+
+    @Test fun cancellingAListLoadCancelsTheNetworkCall() = runBlocking {
+        val started = CompletableDeferred<okhttp3.Call>()
+        val release = CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            started.complete(chain.call())
+            release.await(5, TimeUnit.SECONDS)
+            throw java.io.IOException("cancelled")
+        }.build()
+        val client = DemoGatewayClient("https://example.com/server-api", http)
+        val load = launch { client.listWorlds(WorldKind.Wander, 1, 20) }
+        try {
+            withTimeout(3000) {
+                val call = started.await()
+                load.cancelAndJoin()
+                assertTrue(call.isCanceled())
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    private suspend fun expectFailure(code: String, request: suspend () -> Unit) {
+        try {
+            request()
+            fail("Expected $code")
+        } catch (error: DemoGatewayException) {
+            assertEquals(code, error.errorCode)
+        }
+    }
+
     private fun gateway(
         requests: MutableList<Request>,
         confirmedRoute: String? = WorldKind.Wander.model,
+        status: Int = 200,
         body: (Request) -> String,
     ): DemoGatewayClient {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
                 .apply {
                     if (request.header("X-Happy-Oyster-Mode") == "1" && confirmedRoute != null) {
                         header("X-Happy-Oyster-Model", confirmedRoute)

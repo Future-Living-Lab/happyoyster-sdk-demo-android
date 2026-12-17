@@ -13,6 +13,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
 internal enum class WorldKind(val serverMode: Int, val worldMode: String, val model: String) {
@@ -228,7 +229,7 @@ internal data class DemoMediaVariant(
 
 @Serializable
 internal data class WorldsPage(
-    val items: List<DemoWorld> = emptyList(),
+    val items: List<DemoWorld>,
     val pagination: PageInfo? = null,
 )
 
@@ -269,7 +270,7 @@ internal data class DemoTravel(
 
 @Serializable
 internal data class TravelsPage(
-    val items: List<DemoTravel> = emptyList(),
+    val items: List<DemoTravel>,
     val pagination: PageInfo? = null,
 )
 
@@ -295,10 +296,14 @@ private object WorldModeSerializer : KSerializer<String> {
         PrimitiveSerialDescriptor("WorldMode", PrimitiveKind.STRING)
 
     override fun deserialize(decoder: Decoder): String {
-        val raw = (decoder as? JsonDecoder)
-            ?.decodeJsonElement()
-            ?.let { (it as? JsonPrimitive)?.content ?: it.toString() }
-            ?: decoder.decodeString()
+        val raw = if (decoder is JsonDecoder) {
+            val value = decoder.decodeJsonElement()
+            // A pending build may omit its mode or return an explicit JSON null.
+            if (value is JsonNull) return "unknown"
+            (value as? JsonPrimitive)?.content ?: value.toString()
+        } else {
+            decoder.decodeString()
+        }
         return when (raw.trim().lowercase()) {
             "1", "wander", "adventure" -> "wander"
             "2", "story", "direct", "directing" -> "story"

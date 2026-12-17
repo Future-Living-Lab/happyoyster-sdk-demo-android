@@ -4,16 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -36,7 +35,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.happyoyster.opensdk.AdventureCommand
 import cn.happyoyster.opensdk.demo.R
@@ -213,7 +212,6 @@ private fun Map<AdventureCommandDimension, List<String>>.toAdventureCommand(): A
 
 @Composable
 internal fun AdventureControls(
-    panelHeight: Dp,
     running: Boolean,
     onCommand: (AdventureCommand, Boolean) -> Boolean,
 ) {
@@ -232,85 +230,30 @@ internal fun AdventureControls(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = when {
-            maxWidth >= 480.dp -> 6
-            maxWidth >= 268.dp -> 4
-            else -> 3
-        }
-        DisposableEffect(pad, enabled, columns) {
-            onDispose { pad.reset(running = latestRunning) }
-        }
-        val rows = adventureInteractionActions.chunked(columns)
-        val roomy = panelHeight >= 320.dp
-        val rowGap = if (roomy) 8.dp else 4.dp
-        val rowCount = 2 + rows.size
-        val labelSpace = if (roomy) 46.dp else 0.dp
-        val buttonHeight = ((panelHeight - labelSpace - rowGap * rowCount) / rowCount).coerceIn(48.dp, 72.dp)
-        Column(verticalArrangement = Arrangement.spacedBy(rowGap)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                travelCommandSections.forEach { section ->
-                    DirectionGroup(section, enabled, pad, buttonHeight, roomy, Modifier.weight(1f))
-                }
-            }
-            if (roomy) {
-                Text(
-                    stringResource(R.string.adventure_interaction),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            rows.forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { action ->
-                        CommandButton(action, enabled, pad, Modifier.weight(1f).heightIn(min = buttonHeight))
-                    }
-                }
-            }
-        }
+    DisposableEffect(pad, enabled) {
+        onDispose { pad.reset(running = latestRunning) }
     }
-}
-
-@Composable
-private fun DirectionGroup(
-    section: TravelControlSection,
-    enabled: Boolean,
-    pad: AdventurePadState,
-    buttonHeight: Dp,
-    roomy: Boolean,
-    modifier: Modifier,
-) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val title = stringResource(section.titleRes)
-        if (roomy) {
-            Text(
-                title,
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (roomy) Spacer(Modifier.weight(1f)) else {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        travelCommandSections.forEach { section ->
+            val title = stringResource(section.titleRes)
+            Text(title, fontWeight = FontWeight.SemiBold)
+            CommandButton(section.leadAction, enabled, pad, group = title)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                section.rowActions.forEach { action ->
+                    CommandButton(action, enabled, pad, group = title)
+                }
             }
-            CommandButton(section.leadAction, enabled, pad, Modifier.weight(1f).heightIn(min = buttonHeight), title)
-            Spacer(Modifier.weight(1f))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            section.rowActions.forEach { action ->
-                CommandButton(action, enabled, pad, Modifier.weight(1f).heightIn(min = buttonHeight), title)
+        Text(stringResource(R.string.adventure_interaction), fontWeight = FontWeight.SemiBold)
+        adventureInteractionActions.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { action ->
+                    CommandButton(action, enabled, pad, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -321,7 +264,7 @@ private fun CommandButton(
     action: TravelControlAction,
     enabled: Boolean,
     pad: AdventurePadState,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
     group: String? = null,
 ) {
     val pressed = pad.isPressed(action)
@@ -343,6 +286,7 @@ private fun CommandButton(
     val primary = action.dimension != AdventureCommandDimension.Interaction
     Surface(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 if (group != null) contentDescription = "$group $label"
@@ -355,28 +299,35 @@ private fun CommandButton(
                 } else disabled()
             }
             .then(gesture),
-        shape = MaterialTheme.shapes.small,
+        shape = if (primary) MaterialTheme.shapes.small else MaterialTheme.shapes.medium,
         color = when {
-            pressed -> colors.primary
-            !enabled -> colors.surfaceVariant
-            primary -> colors.primaryContainer
-            else -> colors.surface
+            pressed -> colors.primaryContainer
+            primary -> colors.primary
+            else -> Color.Transparent
         },
         contentColor = when {
-            pressed -> colors.onPrimary
-            !enabled -> colors.onSurfaceVariant
-            primary -> colors.onPrimaryContainer
-            else -> colors.onSurface
-        },
-        border = if (primary || pressed) null else BorderStroke(1.dp, colors.outlineVariant),
+            pressed -> colors.onPrimaryContainer
+            primary -> colors.onPrimary
+            else -> colors.primary
+        }.copy(alpha = if (enabled) 1f else 0.38f),
+        border = if (primary) null else BorderStroke(1.dp, colors.outline),
+        tonalElevation = if (primary) 2.dp else 0.dp,
     ) {
-        Box(Modifier.padding(horizontal = 3.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-            Text(
-                label,
-                style = if (primary) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
+        Box(
+            Modifier.padding(horizontal = if (primary) 24.dp else 4.dp, vertical = if (primary) 10.dp else 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (primary) {
+                Text(label)
+            } else {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

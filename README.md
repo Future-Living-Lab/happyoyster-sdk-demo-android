@@ -4,7 +4,7 @@
 
 Use the Android SDK to create a world, enter a live session, send commands and review the recording. **Wander uses Adventure 1.5**. The demo also supports Story (Directing) and Acting.
 
-Gradle resolves `cn.happyoyster:opensdk:0.3.2` from Maven Central and Alibaba RTC from the Alibaba Cloud Maven repository in `settings.gradle.kts`.
+Gradle resolves `cn.happyoyster:opensdk:0.3.3` from Maven Central and Alibaba RTC from the Alibaba Cloud Maven repository in `settings.gradle.kts`.
 
 ## Quick start
 
@@ -55,6 +55,8 @@ The [gateway client](src/main/kotlin/cn/happyoyster/opensdk/demo/gateway/DemoGat
 - Story in Simple mode supports up to six reference images and text instructions. ScriptList uses a separate first frame. Send all 45 consecutively numbered `acts` through `POST /server-api/travels/update-script` for each script update. `storyV2` supports pause, resume and rewind in four-second increments.
 - Acting requires a prompt and a first frame matching the selected `9:16` or `16:9` canvas. It supports text instructions, with pause and resume for `actingV2`. The player uses the `aspectRatio` returned by `startTravel`.
 
+SDK 0.3.3 removes unused ARTC screen sharing components during manifest merging. The demo declares `POST_NOTIFICATIONS` for ARTC lint checks. It does not request notification permission at startup or during playback.
+
 Debug builds allow a local HTTP gateway. Release builds require HTTPS and disable the demo’s system debug logs. Enter the final gateway URL because the app does not follow gateway redirects. Add authentication, authorization and rate limits to your production server.
 
 ## Command-line build
@@ -67,4 +69,4 @@ cd happyoyster-sdk-demo-android
 adb install -r build/outputs/apk/debug/happyoyster-sdk-demo-android-debug.apk
 ```
 
-`happyoyster-sdk-demo-android` declares the Maven Central dependency `cn.happyoyster:opensdk:0.3.2` in [build.gradle.kts](build.gradle.kts).
+`happyoyster-sdk-demo-android` declares the Maven Central dependency `cn.happyoyster:opensdk:0.3.3` in [build.gradle.kts](build.gradle.kts).

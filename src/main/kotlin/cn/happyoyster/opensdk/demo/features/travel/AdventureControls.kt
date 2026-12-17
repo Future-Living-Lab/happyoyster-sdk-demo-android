@@ -62,7 +62,7 @@ private data class TravelControlSection(
 
 private const val COMMAND_NONE = "None"
 private const val ADVENTURE_TAP_MAX_MS = 180L
-// SDK 0.3.2 keeps only the latest snapshot in each 42 ms dispatch window.
+// The SDK keeps only the latest snapshot in each 42 ms dispatch window.
 private const val COMMAND_WINDOW_MS = 42L
 
 private val travelCommandSections = listOf(

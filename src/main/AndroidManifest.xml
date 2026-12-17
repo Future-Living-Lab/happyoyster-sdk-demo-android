@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ARTC still needs this declaration for lint. Playback needs no runtime notification grant. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Recommended for Adventure sendCommand compatibility on some devices. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

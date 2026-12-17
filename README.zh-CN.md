@@ -4,7 +4,7 @@
 
 用 Android SDK 创建世界、进入实时画面、发送指令并查看录像。**漫游固定使用 Adventure 1.5**。故事和表演分别使用 Directing 和 Acting。
 
-Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.2`，从 `settings.gradle.kts` 配置的阿里云 Maven 仓库解析 Alibaba RTC。
+Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.3`，从 `settings.gradle.kts` 配置的阿里云 Maven 仓库解析 Alibaba RTC。
 
 ## 快速开始
 
@@ -55,6 +55,8 @@ Gradle 从 Maven Central 解析 `cn.happyoyster:opensdk:0.3.2`，从 `settings.g
 - 故事简单模式支持最多 6 张参考图和文本指令。剧本模式（ScriptList）使用独立首帧图，更新时通过服务端 `POST /server-api/travels/update-script` 提交 45 个连续编号的 `acts`。`storyV2` 支持暂停、恢复及按 4 秒的整数倍回溯。
 - 表演需要提示词和匹配 `9:16` 或 `16:9` 画幅的首帧图，支持文本指令。`actingV2` 支持暂停和恢复。播放器按 `startTravel` 返回的 `aspectRatio` 布局。
 
+SDK 0.3.3 会在清单合并时移除未使用的 ARTC 录屏组件。Demo 为兼容 ARTC 的 Lint 检查保留 `POST_NOTIFICATIONS` 声明，启动和播放均无需申请通知授权。
+
 Debug 构建允许使用本地 HTTP 网关。Release 构建只接受 HTTPS 网关，并关闭 Demo 的系统调试日志。网关请直接填写最终地址，客户端不跟随重定向。正式应用请为自有服务端配置身份认证、授权和限流。
 
 ## 命令行构建
@@ -67,4 +69,4 @@ cd happyoyster-sdk-demo-android
 adb install -r build/outputs/apk/debug/happyoyster-sdk-demo-android-debug.apk
 ```
 
-`happyoyster-sdk-demo-android` 在 [build.gradle.kts](build.gradle.kts) 中声明 Maven Central 依赖 `cn.happyoyster:opensdk:0.3.2`。
+`happyoyster-sdk-demo-android` 在 [build.gradle.kts](build.gradle.kts) 中声明 Maven Central 依赖 `cn.happyoyster:opensdk:0.3.3`。
